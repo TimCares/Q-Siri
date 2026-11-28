@@ -7,6 +7,8 @@ const commands = {
   setup: ['setup-bun.mjs'],
   'gemini-check': ['gemini-check.ts'],
   'gemini-test': ['gemini-check.test.ts'],
+  'gemini-runtime': ['gemini-runtime.ts'],
+  'gemini-runtime-test': ['gemini-runtime.test.ts'],
   install: ['install', '--frozen-lockfile'],
   preflight: ['preflight.ts'],
   sdk: ['sdk-probe.ts'],
@@ -15,7 +17,7 @@ const commands = {
   layout: ['layout-check.mjs'],
 };
 if (!Object.hasOwn(commands, operation) || (operation !== 'controller' && args.length)) {
-  throw Error('Usage: node <experiment>/run.mjs setup|install|preflight|gemini-check|gemini-test|sdk|check|layout|controller [state-directory]');
+  throw Error('Usage: node <experiment>/run.mjs setup|install|preflight|gemini-check|gemini-test|gemini-runtime|gemini-runtime-test|sdk|check|layout|controller [state-directory]');
 }
 let bun;
 if(operation!=='setup') {

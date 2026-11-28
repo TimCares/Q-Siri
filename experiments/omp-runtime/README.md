@@ -1,6 +1,6 @@
 # CAR-4: isolated oh-my-pi runtime experiment
 
-Status: local synthetic checks pass. Real model-backed checks remain unavailable because this process has no supported OMP credential binding. This is experimental code, not a production scheduler or phone integration.
+Status: local synthetic checks pass. Real Gemini listing and tiny inference succeeded in Tim's local key-bearing terminal (`passed_with_warning`, fixture punctuation mismatch only). Native model-backed async runtime validation is the next local step. This is experimental code, not a production scheduler or phone integration.
 
 ## Reproduce
 
@@ -179,4 +179,26 @@ Tim reported two authenticated local runs (task comment 2ddee30a-8c11-467c-9aee-
 
 The original probe conflated prompt compliance with inference access. It now reports them separately. `generationAccepted` records successful generation HTTP status, `stopReason` records normal/error termination, `visibleTextReceived`/`textCharacters`/block counts describe response shape without printing its contents, and `inferenceSucceeded` requires visible text from a normal completion. `outputMatchedFixture` still tests exactly `OK`; a mismatch stays explicit as `fixtureStatus: mismatch`. A visible response that differs produces `status: passed_with_warning`, never an exact-fixture pass. Empty visible output or provider failure remains a failed inference. Safe variant labels distinguish `OK_with_punctuation`, `okay_variant`, `different_text`, and `no_visible_text`; no arbitrary response is surfaced.
 
-Offline tests cover exact `OK`, `OK.`, `Okay`, and unrelated text containing the synthetic key. They verify that visible inference and exact fixture compliance stay separate and that arbitrary/key text is never echoed. No real request was made in the fix run. There is no reason to rotate or re-enter a key because of the old mismatch status. A single run of the same command after updating can collect the new response-shape diagnostics if needed; do not repeatedly rerun to force an exact `OK`. Native model-backed task/queue/cancellation/restart validation is still separate and unfinished.
+Offline tests cover exact `OK`, `OK.`, `Okay`, and unrelated text containing the synthetic key. They verify that visible inference and exact fixture compliance stay separate and that arbitrary/key text is never echoed. No real request was made in the fix run. There is no reason to rotate or re-enter a key because of the old mismatch status. A single run of the same command after updating can collect the new response-shape diagnostics if needed; do not repeatedly rerun to force an exact `OK`.
+
+Tim later posted a corrected diagnostic run: `status=passed_with_warning`, `inferenceSucceeded=true`, `generationAccepted=true`, `fixtureVariant=OK_with_punctuation`, usage 6+2=8 tokens, 777.832 ms. That establishes authenticated listing and visible inference for this project. It still does not verify native async job scheduling.
+
+## Native async runtime check with one real generation
+
+After the smoke check above, run once in the same key-bearing terminal:
+
+```sh
+CAR4_GEMINI_ALLOWANCE=free node experiments/omp-runtime/run.mjs gemini-runtime
+```
+
+This uses the pinned native `AsyncJobManager` (max 2 running) with cooperative job bodies. It starts two jobs, answers a local quick request while both are running, cancels the longer-held job before it can call the provider, then lets the remaining job perform one tiny Gemini generation (32 output tokens, 45 s deadline, max two generation requests; the cancel path should keep generation at one). Output is sanitized JSON: job statuses, quick latency, request counts, and usage totals. No key or model text is printed. An ignored local copy is written to `evidence/gemini-runtime-local.json`.
+
+This verifies native job registration, responsiveness under load, targeted cancellation, and one real generation through a job body. It does **not** re-run the durable controller SQLite ledger, process-restart proof, SDK TaskTool/subagent path, or RPC surfaces; those remain covered by the labelled synthetic checks. Share only the sanitized JSON.
+
+Offline fixtures:
+
+```sh
+node experiments/omp-runtime/run.mjs gemini-runtime-test
+```
+
+`evidence/gemini-runtime-synthetic.json` is synthetic and must not be treated as provider evidence.

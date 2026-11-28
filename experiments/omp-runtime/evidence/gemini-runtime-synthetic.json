@@ -1,0 +1,60 @@
+{
+  "kind": "SYNTHETIC_GEMINI_NATIVE_ASYNC_RUNTIME_NO_NETWORK",
+  "passed": true,
+  "model": "gemini-3.1-flash-lite",
+  "checks": [
+    "missing key and allowance gate send nothing",
+    "one capped generation through native AsyncJobManager",
+    "quick local response while two jobs run",
+    "targeted cancel before second generation",
+    "no key or response-text leakage",
+    "provider rejection stops without retry"
+  ],
+  "fixtureResult": {
+    "kind": "GEMINI_NATIVE_ASYNC_RUNTIME",
+    "provider": "google",
+    "model": "gemini-3.1-flash-lite",
+    "allowanceBasis": "user-confirmed eligible free quota",
+    "status": "passed",
+    "maxOutputTokens": 32,
+    "timeoutMs": 45000,
+    "maxGenerationRequests": 2,
+    "requests": {
+      "generation": 1
+    },
+    "runtimeScenariosVerified": true,
+    "usage": {
+      "input": 6,
+      "output": 1,
+      "totalTokens": 7
+    },
+    "quickMs": 0.034583999999995285,
+    "quick": {
+      "answer": 42,
+      "running": 2,
+      "atCapacity": true
+    },
+    "jobs": [
+      {
+        "id": "bg_1",
+        "label": "car4-long",
+        "status": "completed",
+        "hasResult": true,
+        "hasError": false,
+        "progressReported": true
+      },
+      {
+        "id": "bg_2",
+        "label": "car4-cancel",
+        "status": "cancelled",
+        "hasResult": false,
+        "hasError": true,
+        "progressReported": true
+      }
+    ],
+    "cancelledTarget": true,
+    "reason": "Native async jobs with one real Gemini generation, quick response during load, and targeted cancel before second generation",
+    "httpStatus": 200,
+    "elapsedMs": 58.19187500000004
+  }
+}

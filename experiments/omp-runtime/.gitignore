@@ -1,3 +1,4 @@
 node_modules
 .state/
 /evidence/gemini-access-local.json
+/evidence/gemini-runtime-local.json
