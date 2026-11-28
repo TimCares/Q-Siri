@@ -10,7 +10,7 @@ Job rules follow the [CAR-4](https://github.com/TimCares/Q-Siri/tree/car-4/runti
 
 - macOS with Node.js 22.5 or newer. The recorded proof used Node 26.13.1, which includes `node:sqlite`. No npm install.
 - A token you type into the environment. At least 16 characters. It is the only credential.
-- For the phone path: the Tailscale app installed on this Mac and on the iPhone, both signed into the same account. Install steps are below. That path was not exercised in the recorded proof.
+- For the phone path: the Tailscale app on this Mac and on the iPhone, both signed into the same account. GitHub sign-in is fine. The procedure below is the one Tim completed.
 
 ## Run on the Mac
 
@@ -66,52 +66,37 @@ curl -sS -X POST -H "Authorization: Bearer $QSIRI_GATEWAY_TOKEN" \
 
 A hit looks like `"cancelled": true`. The job then settles to `"status":"cancelled"`. While a sleep is running, `GET /v1/health` and another `test.ping` should both return without waiting for the sleep.
 
-## Phone path
+## Phone procedure
 
-The node process you already started stays as it is. It only accepts connections from the Mac. Tailscale is a second program that gives the iPhone a private HTTPS address for that same process.
+This is the whole phone path. It ends when the same shortcut returns the original completed job. Sign the Mac and the iPhone into Tailscale with the same account. GitHub sign-in is fine.
 
-### 1. Install Tailscale on the Mac
-
-Install it from [https://tailscale.com/download/mac](https://tailscale.com/download/mac) or the App Store. Open the app and sign in at login.tailscale.com. This Mac was not on a tailnet when the gateway was first written, so this install is required before any `tailscale` command works.
-
-### 2. Install Tailscale on the iPhone
-
-Install the Tailscale app and sign in with the same account. The login page is expected. After both devices show as connected, they are on the same tailnet. The phone still cannot open `127.0.0.1`.
-
-### 3. Leave the gateway running, then publish it
-
-The first terminal must still show the ready line. Open a second terminal and run:
+1. On the Mac, install Tailscale from [https://tailscale.com/download/mac](https://tailscale.com/download/mac) or the App Store. Open it and sign in at login.tailscale.com.
+2. On the iPhone, install Tailscale and sign in with that same account. The login page is expected. Both devices should show as connected. The phone still cannot open `127.0.0.1`.
+3. In one Mac terminal, start the gateway and leave it running. The ready line shows `"host":"127.0.0.1","port":8787`.
+4. In a second terminal, publish that already-running process. `tailscale serve` does not start or replace the gateway. It forwards tailnet HTTPS to `127.0.0.1:8787`:
 
 ```sh
 tailscale serve --bg --https=443 http://127.0.0.1:8787
 tailscale serve status
 ```
 
-`tailscale serve` does not start the gateway and does not replace it. It tells Tailscale: when a device on my tailnet opens `https://<this Mac's tailnet name>`, forward that traffic to the program already listening on `127.0.0.1:8787`. `--bg` keeps that forwarder running after the command returns. `serve status` prints the `https://` name the phone should use.
+`serve status` prints an `https://` name ending in `.ts.net`. That is the phone's host. If `tailscale` is not found, finish the Mac app login first.
 
-If `tailscale` is not found, the Mac app is not installed or its command-line tool is not on your PATH. Open the Tailscale menu bar app and finish login before retrying.
+5. On the iPhone, open Shortcuts and tap plus. Add **Get Contents of URL**. On a German phone the action is **Inhalte von URLs abrufen**.
+6. Set the URL to `https://<the name from serve status>/v1/commands`.
+7. Set **Method** / **Methode** to POST.
+8. Add two headers. `Authorization` is `Bearer ` plus the secret you typed on the Mac. `content-type` is `application/json`. The phone does not have `$QSIRI_GATEWAY_TOKEN`.
+9. Set **Request Body** / **Haupttext anfordern** to JSON, with three fields:
+   - `key`: `phone-ping-1`
+   - `command`: `test.ping`
+   - `args`: an empty object. The German editor shows this as `0 Objekte`.
+10. Tap play. The first reply can say `"status":"running"` if it returns before the ping finishes. The stored job then becomes `"status":"completed"`.
+11. Tap play again without changing the key. The reply is that same job, now `"completed"`. It does not run a second time.
+12. To read the job without submitting, use GET `https://<that name>/v1/jobs/<the id from the reply>`.
 
-### 4. Build the Shortcut on the iPhone
+Stop here. A new `key` is a new attempt. The same `key` always returns the original job.
 
-Shortcuts is the app already on the phone. You are creating a small request by hand.
-
-1. Open Shortcuts. Tap the plus button.
-2. Tap Add Action, search for `Get Contents of URL`, and add it.
-3. In the URL field, paste `https://<the name from tailscale serve status>/v1/commands`.
-4. Tap the method, which starts as GET, and change it to POST.
-5. Open the headers section. Add a header named `Authorization`. Its value is `Bearer `, then the same secret you typed on the Mac. The phone does not have `$QSIRI_GATEWAY_TOKEN`, so type the secret into this field.
-6. Add a header named `content-type` with value `application/json`.
-7. Set the request body to JSON text:
-
-```json
-{"key":"phone-ping-1","command":"test.ping","args":{}}
-```
-
-8. Tap the play button. The result is a job record. `"pong": true` means the phone reached the Mac.
-
-Use a new `key` for a new attempt. Sending the same key again returns the original job and does not run it a second time. If the shortcut stops early, read status with GET `https://<that name>/v1/jobs/<the id from the reply>`.
-
-If Serve is unavailable, bind one Tailscale address instead of every interface. Stop the current gateway first, because it is already bound to `127.0.0.1:8787`:
+If Serve is unavailable, stop the current gateway and bind one Tailscale address instead:
 
 ```sh
 export QSIRI_GATEWAY_ALLOW_REMOTE=1
@@ -120,9 +105,9 @@ export QSIRI_GATEWAY_PORT=8787
 node mac-gateway/src/cli.mjs
 ```
 
-Then call `http://<that address>:8787/...` from the phone. This is plain HTTP inside the tailnet. Serve is the better default because it adds HTTPS. Do not port-forward this process to the public internet. `0.0.0.0` is refused even if the remote flag is set.
+Then call `http://<that address>:8787/...` from the phone. Serve is the path above, and it is the one to use. Do not port-forward this process to the public internet. `0.0.0.0` is refused even if the remote flag is set.
 
-The agent environment that recorded `evidence/local-proof.json` did not have a usable Tailscale session, and no iPhone submitted a command. Treat the phone steps as unverified until you run them.
+Tim ran steps 1–11 on 28 November 2026. The first phone reply was `running`, and the same key then returned `completed` without a second run. The screenshot of that shortcut is on the task. It contains the start of the bearer secret, so the secret is not copied into this file.
 
 ## Local proof
 
