@@ -1,6 +1,6 @@
 # CAR-4: isolated oh-my-pi runtime experiment
 
-Status: local synthetic checks pass. Real Gemini listing and tiny inference succeeded in Tim's local key-bearing terminal (`passed_with_warning`, fixture punctuation mismatch only). Native model-backed async runtime validation is the next local step. This is experimental code, not a production scheduler or phone integration.
+Status: synthetic checks pass. Real Gemini listing/inference and native AsyncJobManager runtime scenarios are verified from Tim's local authenticated runs (`gemini-check` passed_with_warning; `gemini-runtime` passed with `runtimeScenariosVerified=true`). Agent runs still lack a bound GEMINI_API_KEY, so further provider calls require either that binding or another local key-bearing terminal. This is experimental code, not a production scheduler or phone integration.
 
 ## Reproduce
 
@@ -194,6 +194,8 @@ CAR4_GEMINI_ALLOWANCE=free node experiments/omp-runtime/run.mjs gemini-runtime
 This uses the pinned native `AsyncJobManager` (max 2 running) with cooperative job bodies. It starts two jobs, answers a local quick request while both are running, cancels the longer-held job before it can call the provider, then lets the remaining job perform one tiny Gemini generation (32 output tokens, 45 s deadline, max two generation requests; the cancel path should keep generation at one). Output is sanitized JSON: job statuses, quick latency, request counts, and usage totals. No key or model text is printed. An ignored local copy is written to `evidence/gemini-runtime-local.json`.
 
 This verifies native job registration, responsiveness under load, targeted cancellation, and one real generation through a job body. It does **not** re-run the durable controller SQLite ledger, process-restart proof, SDK TaskTool/subagent path, or RPC surfaces; those remain covered by the labelled synthetic checks. Share only the sanitized JSON.
+
+Verified local run (Tim, 28 November 2026): `status=passed`, `runtimeScenariosVerified=true`, one generation request, HTTP 200, usage 8+1=9 tokens, `quick.running=2` at capacity with `quickMs≈0.025`, job `car4-long` completed and `car4-cancel` cancelled before a second generation, elapsed ≈1694 ms. This is user-reported real provider evidence, not a synthetic fixture.
 
 Offline fixtures:
 
