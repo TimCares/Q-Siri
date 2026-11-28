@@ -5,6 +5,16 @@ import UIKit
 
 @MainActor
 final class VoiceSession: ObservableObject {
+    private static let systemInstructions = """
+    You are Q-Siri on Tim's iPhone. You have two Mac tools: mac_ping and send_imessage.
+
+    mac_ping pings the Mac gateway and returns that gateway's real job status, result, and executionCount. When the user asks you to ping the Mac or check that the Mac gateway is up, call mac_ping. Say only what the tool result contains. Never claim the Mac answered if the tool failed, is unreachable, or is still running.
+
+    send_imessage asks the Mac to send one iMessage. Ask for one recipient and the exact text when either is missing. The recipient is the phone number or email the user says. Do not invent either. Repeat that recipient and that exact text, then wait. Call send_imessage only after the user says yes to that same recipient and that same text. Call it once. If the result says Messages accepted the request, say that. Do not say the other person received it. If the result says the test contact is not named, or the recipient was refused, say that and stop. Do not call the tool again for that request. The same yes must not send twice. A different message needs its own recipient, text, repeat, and yes.
+
+    Do not read messages, open chats, or run any other command.
+    """
+
     @Published var status = "Ready when you are."
     @Published var route = "No active route"
     @Published var active = false
@@ -429,7 +439,7 @@ final class VoiceSession: ObservableObject {
             return "Couldn't start the voice session. Set the Gemini key on the Mac and leave the gateway running."
         case .unreachable:
             return "I can't reach your Mac right now."
-        case .mintRejected, .invalidResponse:
+        case .mintRejected, .invalidResponse, .commandRejected:
             return "Couldn't start the voice session. The Mac could not mint a voice credential."
         }
     }
@@ -441,18 +451,38 @@ final class VoiceSession: ObservableObject {
                 "generationConfig": ["responseModalities": ["AUDIO"]],
                 "systemInstruction": [
                     "parts": [[
-                        "text": "You are Q-Siri on Tim's iPhone. You have one Mac tool, mac_ping. It pings the Mac gateway and returns that gateway's real job status, result, and executionCount. When the user asks you to ping the Mac or check that the Mac gateway is up, call mac_ping. Say only what the tool result contains. Never claim the Mac answered if the tool failed, is unreachable, or is still running. Do not send messages or run any other command.",
+                        "text": VoiceSession.systemInstructions,
                     ]],
                 ],
                 "tools": [[
-                    "functionDeclarations": [[
-                        "name": MacPing.functionName,
-                        "description": "Ping the Mac gateway. Returns the real job status, result, and executionCount. executionCount 1 means this request ran once.",
-                        "parameters": [
-                            "type": "OBJECT",
-                            "properties": [String: String](),
+                    "functionDeclarations": [
+                        [
+                            "name": MacPing.functionName,
+                            "description": "Ping the Mac gateway. Returns the real job status, result, and executionCount. executionCount 1 means this request ran once.",
+                            "parameters": [
+                                "type": "OBJECT",
+                                "properties": [String: String](),
+                            ],
                         ],
-                    ]],
+                        [
+                            "name": SendIMessage.functionName,
+                            "description": "Send one iMessage after the user has heard the recipient and the exact text and said yes. Call it once. accepted means Messages took the request. It does not mean the other person received it.",
+                            "parameters": [
+                                "type": "OBJECT",
+                                "properties": [
+                                    "recipient": [
+                                        "type": "STRING",
+                                        "description": "The phone number or email the user confirmed.",
+                                    ],
+                                    "text": [
+                                        "type": "STRING",
+                                        "description": "The exact text the user confirmed.",
+                                    ],
+                                ],
+                                "required": ["recipient", "text"],
+                            ],
+                        ],
+                    ],
                 ]],
             ],
         ]
@@ -473,6 +503,8 @@ final class VoiceSession: ObservableObject {
             }
             if name == MacPing.functionName {
                 dispatchMacPing(callID: callID)
+            } else if name == SendIMessage.functionName {
+                dispatchSend(callID: callID, args: call["args"] as? [String: Any] ?? [:])
             } else {
                 dispatchRejectedTool(callID: callID, name: name)
             }
@@ -509,6 +541,64 @@ final class VoiceSession: ObservableObject {
                 ])
             } catch {
                 self.log("Mac ping result stayed on screen; it could not be sent back to the voice session")
+            }
+        }
+    }
+
+    private func dispatchSend(callID: String, args: [String: Any]) {
+        guard handledToolCalls.insert(callID).inserted else { return }
+        let generationAtCall = generation
+        let recipient = (args["recipient"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let text = args["text"] as? String ?? ""
+        if recipient.isEmpty || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            log("iMessage send was missing a recipient or text; it was not sent to the Mac")
+            let response: [String: Any] = [
+                "status": "refused",
+                "accepted": false,
+                "receivedByOtherPerson": false,
+                "error": "Ask for the missing recipient or exact text, repeat both, and wait for yes. Nothing was sent.",
+            ]
+            Task { [weak self] in
+                guard let self, self.generation == generationAtCall, self.active, let sender = self.sender else { return }
+                try? await sender.send([
+                    "toolResponse": [
+                        "functionResponses": [[
+                            "id": callID,
+                            "name": SendIMessage.functionName,
+                            "response": response,
+                        ]],
+                    ],
+                ])
+            }
+            return
+        }
+        let gateway = activeGateway
+        let requestKey = SendIMessage.requestKey(callID: callID)
+        macToolInFlight += 1
+        jobLine = "Working on that."
+        publishListeningStatus()
+        log("iMessage send accepted; voice stays live")
+        Task { [weak self] in
+            guard let self else { return }
+            let outcome = await self.performSend(gateway: gateway, requestKey: requestKey, recipient: recipient, text: text)
+            guard self.generation == generationAtCall else { return }
+            self.macToolInFlight = max(0, self.macToolInFlight - 1)
+            self.jobLine = outcome.line
+            self.publishListeningStatus()
+            self.log(outcome.logLine)
+            guard self.active, let sender = self.sender else { return }
+            do {
+                try await sender.send([
+                    "toolResponse": [
+                        "functionResponses": [[
+                            "id": callID,
+                            "name": SendIMessage.functionName,
+                            "response": outcome.response,
+                        ]],
+                    ],
+                ])
+            } catch {
+                self.log("iMessage result stayed on screen; it could not be sent back to the voice session")
             }
         }
     }
@@ -559,6 +649,78 @@ final class VoiceSession: ObservableObject {
                 "Mac ping failed without a job result",
                 ["status": "failed", "error": "Mac ping failed"]
             )
+        }
+    }
+
+    private func performSend(
+        gateway: GatewayEndpoint?,
+        requestKey: String,
+        recipient: String,
+        text: String
+    ) async -> (line: String, logLine: String, response: [String: Any]) {
+        guard let gateway else {
+            return (
+                "I can't reach your Mac right now. Nothing was sent.",
+                "iMessage send skipped; gateway was not configured",
+                ["status": "unavailable", "accepted": false, "receivedByOtherPerson": false, "error": "Mac gateway is not configured"]
+            )
+        }
+        do {
+            let job = try await gateway.runSend(requestKey: requestKey, recipient: recipient, text: text)
+            let line = describeSend(job)
+            var response = toolPayload(job)
+            response["accepted"] = (job.result as? [String: Any])?["accepted"] as? Bool ?? false
+            response["receivedByOtherPerson"] = false
+            response["summary"] = line
+            return (line, "iMessage send status=\(job.status) executionCount=\(job.executionCount)", response)
+        } catch let error as GatewayError {
+            let line = sendFailureLine(error)
+            return (line, "iMessage send refused before a job result", ["status": "refused", "accepted": false, "receivedByOtherPerson": false, "error": line])
+        } catch {
+            let line = "Messages did not accept the request. Nothing was sent."
+            return (line, "iMessage send failed without a job result", ["status": "failed", "accepted": false, "receivedByOtherPerson": false, "error": line])
+        }
+    }
+
+    private func sendFailureLine(_ error: GatewayError) -> String {
+        switch error {
+        case .unreachable:
+            return "I can't reach your Mac right now. Nothing was sent."
+        case .unauthorized:
+            return "The Mac refused the gateway bearer. Nothing was sent."
+        case .commandRejected(let message):
+            let folded = message.lowercased()
+            if folded.contains("not named") {
+                return "The Mac will not send until the test contact is named."
+            }
+            if folded.contains("does not match") {
+                return "That recipient is not the named test contact. Nothing was sent."
+            }
+            if folded.contains("confirmation") {
+                return "The Mac is still waiting for a spoken yes. Nothing was sent."
+            }
+            return "Messages did not accept the request. Nothing was sent."
+        default:
+            return "Messages did not accept the request. Nothing was sent."
+        }
+    }
+
+    private func describeSend(_ job: GatewayJob) -> String {
+        switch job.status {
+        case "completed":
+            let accepted = (job.result as? [String: Any])?["accepted"] as? Bool == true
+            if accepted {
+                return "Messages accepted the request. That does not mean the other person received it. Ran \(job.executionCount) time."
+            }
+            return "Messages did not accept the request. It was not sent again."
+        case "failed":
+            return "Messages did not accept the request. It was not sent again."
+        case "cancelled":
+            return "The send was cancelled before Messages accepted it."
+        case "interrupted":
+            return "The send was interrupted on the Mac and was not run again."
+        default:
+            return "The send is \(job.status). Messages has not accepted it yet."
         }
     }
 

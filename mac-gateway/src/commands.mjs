@@ -88,13 +88,25 @@ const COMMANDS = {
   },
 };
 
-/** Allowlisted fixtures only. Messages and shell commands are rejected before a job row exists. */
-export function parseCommand(command, rawArgs) {
+/** Allowlisted commands only. Other Messages commands are rejected before a job row exists. */
+export function parseCommand(command, rawArgs, context = {}) {
   if (typeof command !== 'string' || command.length === 0 || command.length > 64) {
     throw httpError(400, 'command is required');
   }
+  if (command === 'messages.send') {
+    const messages = context.messages;
+    if (!messages) throw httpError(400, 'The test contact is not named');
+    const args = messages.prepare(rawArgs ?? {});
+    return {
+      command,
+      args,
+      run(prepared, signal) {
+        return messages.send(prepared, signal);
+      },
+    };
+  }
   if (/^messages(\.|$)/i.test(command)) {
-    throw httpError(400, 'Messages commands are not enabled');
+    throw httpError(400, 'That Messages command is not enabled');
   }
   const spec = COMMANDS[command];
   if (!spec) throw httpError(400, 'Unknown command');
