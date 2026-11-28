@@ -4,9 +4,10 @@ Status: local synthetic checks pass. Real model-backed checks remain unavailable
 
 ## Reproduce
 
-Use Bun **1.4.5** (upstream requires >=1.4.4) and Node **26.13.1**, on macOS arm64 for the recorded run. Use the Node launcher below from any caller directory; replace the absolute path with this experiment directory in your CAR-4 checkout. If Bun is not on PATH, set BUN_BIN to its absolute executable path.
+Use Bun **1.4.5** (upstream requires >=1.4.4) and Node **26.13.1**, on macOS arm64 for the recorded run. Use the Node launcher below from any caller directory; replace the absolute path with this experiment directory in your CAR-4 checkout. Run setup first for a fresh checkout. The launcher detects its local Bun even when Bun is absent from PATH; an optional BUN_BIN override must select Bun 1.4.5.
 
 ```sh
+node /absolute/path/to/experiments/omp-runtime/run.mjs setup
 node /absolute/path/to/experiments/omp-runtime/run.mjs install
 node /absolute/path/to/experiments/omp-runtime/run.mjs preflight
 node /absolute/path/to/experiments/omp-runtime/run.mjs check
@@ -133,3 +134,17 @@ Google's [billing guidance](https://aistudio.google.com/docs/billing) distinguis
 Once a key and allowance are confirmed, identify an accessible text/tool-capable model supported by both the project and the pinned catalog, then select its exact ID explicitly. Do not silently use OMP's catalog default (`gemini-3.1-pro-preview` in this install), upgrade the package, or substitute another provider. Model catalog presence alone is not account access. After allowance confirmation, an authenticated model-list/access check and one tiny capped request can establish access, followed by the approved local runtime scenarios. Bound time, output tokens, total requests, concurrency and retry count; record usage and stop on authentication, payment, quota or model-access errors. A local request/token cap limits the experiment but is not a provider-enforced monetary cap.
 
 The staged checks must remain distinct: credential entered -> preflight presence -> authenticated model access -> tiny real inference -> native task/queue/cancellation/restart validation. None of the last three stages is verified yet; the earlier synthetic results are unchanged.
+
+## Recovering from spawnSync bun ENOENT
+
+This error means the Bun executable was not found; preflight never reached credential inspection. From the CAR-4 repository checkout, run:
+
+```sh
+node experiments/omp-runtime/run.mjs setup
+node experiments/omp-runtime/run.mjs install
+node experiments/omp-runtime/run.mjs preflight
+```
+
+setup uses Node alone, downloads the pinned official Bun 1.4.5 macOS arm64/x64 release, verifies its embedded SHA-256 release digest, verifies the executable version, and installs only under experiments/omp-runtime/.state/tools. It is idempotent; it does not require a Gemini credential, sudo, shell-profile edits or a global install. install then installs the locked OMP dependencies under this experiment. Supported launcher operations automatically prefer BUN_BIN when explicitly supplied, then the local executable, then Bun on PATH, and require 1.4.5. If the key was entered only in a subshell that has since closed, it must be entered again with the hidden-input snippet before a presence check; never paste it into a command or task comment. A successful preflight still does not verify model access or billing eligibility.
+
+bootstrap-check.mjs reproduces missing Bun with an empty PATH, verifies the actionable error, performs a real checksum-verified local download, then runs frozen install/preflight from another cwd with no Gemini credential. evidence/bootstrap.json records the result. The Apple Silicon path is exercised here; the Intel download digest is recorded from the same official release but execution on Intel is unverified. See [Bun installation and direct downloads](https://bun.sh/docs/installation) and [pinned release](https://github.com/oven-sh/bun/releases/tag/bun-v1.4.5). Existing model/credit gates and the prior synthetic labels remain unchanged.

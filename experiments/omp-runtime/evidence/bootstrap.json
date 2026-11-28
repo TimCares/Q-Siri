@@ -1,0 +1,16 @@
+{
+  "kind": "LOCAL_BUN_BOOTSTRAP_NO_MODEL",
+  "platform": "darwin",
+  "arch": "arm64",
+  "version": "1.4.5",
+  "checks": [
+    "missing Bun produces setup instructions without Node stack trace",
+    "real pinned download with SHA-256 verification",
+    "local executable version verified",
+    "frozen install and preflight with empty PATH from different cwd",
+    "idempotent setup",
+    "caller listing unchanged"
+  ],
+  "geminiCredentialSupplied": false,
+  "passed": true
+}

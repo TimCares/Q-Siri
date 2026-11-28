@@ -1,8 +1,10 @@
 // Caller-independent launcher, including dependency installation and its caches.
 import { experimentRoot } from './paths.mjs';
 import { spawnSync } from 'node:child_process';
+import { resolveBun } from './bun-runtime.mjs';
 const [operation, ...args] = process.argv.slice(2);
 const commands = {
+  setup: ['setup-bun.mjs'],
   install: ['install', '--frozen-lockfile'],
   preflight: ['preflight.ts'],
   sdk: ['sdk-probe.ts'],
@@ -11,10 +13,14 @@ const commands = {
   layout: ['layout-check.mjs'],
 };
 if (!Object.hasOwn(commands, operation) || (operation !== 'controller' && args.length)) {
-  throw Error('Usage: node <experiment>/run.mjs install|preflight|sdk|check|layout|controller [state-directory]');
+  throw Error('Usage: node <experiment>/run.mjs setup|install|preflight|sdk|check|layout|controller [state-directory]');
 }
-const bun = process.env.BUN_BIN ?? 'bun';
-const nodeOperation = operation === 'check' || operation === 'layout';
+let bun;
+if(operation!=='setup') {
+  try { bun=resolveBun(); } catch(error) { console.error(error.message); process.exit(1); }
+  process.env.BUN_BIN=bun;
+}
+const nodeOperation = ['setup','check','layout'].includes(operation);
 const result = spawnSync(nodeOperation ? process.execPath : bun, [...commands[operation], ...args], {
   cwd: experimentRoot, env: process.env, stdio: 'inherit',
 });
