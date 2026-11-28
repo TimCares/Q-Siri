@@ -1,0 +1,8 @@
+{
+  "name": "@qsiri/site-worker",
+  "private": true,
+  "type": "module",
+  "qsiri": {
+    "pinnedOhMyPi": "19.2.1"
+  }
+}

@@ -1,6 +1,6 @@
 # Q-Siri native voice prototype
 
-All app code lives in this subdirectory. Native SwiftUI, iOS 17+, no package dependencies. This is a reviewable implementation candidate. Voice on hardware was proved in the earlier iPhone session. This build calls the Mac during a live conversation. `mac_ping` submits `test.ping`. `send_imessage` submits one confirmed `messages.send` after the voice repeats the recipient and the exact text and hears yes. A slow gateway call is polled off the microphone loop. The same Gemini function-call id keeps the same gateway request key.
+All app code lives in this subdirectory. Native SwiftUI, iOS 17+, no package dependencies. This is a reviewable implementation candidate. Voice on hardware was proved in the earlier iPhone session. This build calls the Mac during a live conversation. `mac_ping` submits `test.ping`. `send_imessage` submits one confirmed `messages.send` after the voice repeats the recipient and the exact text and hears yes. `build_site` submits `site.build` for one static site and says a local preview path only when the Mac result includes one. A slow gateway call is polled off the microphone loop. The same Gemini function-call id keeps the same gateway request key.
 
 ## Spoken ping
 
@@ -23,6 +23,10 @@ Use the same Mac session as the spoken ping. Leave `QSIRI_IMESSAGE_CONTACT` unse
 4. The line under the status is the Mac result. An accepted send says Messages accepted the request and does not say the other person received it. While the contact is unnamed, the line says the Mac will not send.
 
 The same yes does not send twice. A different message needs its own repeat and yes. This does not read the inbox.
+
+## One small site
+
+Use the same Mac session. Say that you want a small site. The voice should say it has started and keep talking. The line under the status names a local preview path only after the Mac has written the files. A spoken request on a phone has not been run for this command yet.
 
 ## Install on Tim’s iPhone
 

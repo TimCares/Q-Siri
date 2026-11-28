@@ -108,6 +108,18 @@ export function parseCommand(command, rawArgs, context = {}) {
   if (/^messages(\.|$)/i.test(command)) {
     throw httpError(400, 'That Messages command is not enabled');
   }
+  if (command === 'site.build') {
+    const sites = context.sites;
+    if (!sites) throw httpError(400, 'Site jobs are not enabled');
+    const args = sites.prepare(rawArgs ?? {});
+    return {
+      command,
+      args,
+      run(prepared, signal, progress, meta) {
+        return sites.run(prepared, signal, progress, meta);
+      },
+    };
+  }
   const spec = COMMANDS[command];
   if (!spec) throw httpError(400, 'Unknown command');
   return { command, args: spec.validate(rawArgs ?? {}), run: spec.run };

@@ -5,6 +5,7 @@ import { openLedger, resolveStateDir } from './ledger.mjs';
 import { createRuntime } from './runtime.mjs';
 import { createLiveMinter } from './live-token.mjs';
 import { createMessagesSender } from './messages.mjs';
+import { createSiteBuilder } from './site-job.mjs';
 import { startServer } from './server.mjs';
 
 const gatewayRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -55,7 +56,11 @@ try {
 }
 
 const messages = createMessagesSender({ contact: process.env.QSIRI_IMESSAGE_CONTACT ?? '' });
-const runtime = createRuntime(ledger, { messages });
+const repoRoot = path.resolve(gatewayRoot, '..');
+const runtime = createRuntime(ledger, {
+  messages,
+  sites: createSiteBuilder({ repoRoot }),
+});
 const liveMinter = createLiveMinter({ apiKey: process.env.QSIRI_GEMINI_API_KEY ?? '' });
 const server = startServer({
   host,

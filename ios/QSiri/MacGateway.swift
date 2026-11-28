@@ -19,6 +19,15 @@ enum SendIMessage {
     }
 }
 
+enum BuildSite {
+    static let functionName = "build_site"
+    static let command = "site.build"
+
+    static func requestKey(callID: String) -> String {
+        MacPing.requestKey(callID: callID)
+    }
+}
+
 enum MacPing {
     static let functionName = "mac_ping"
     static let command = "test.ping"
@@ -176,6 +185,17 @@ final class GatewayEndpoint {
         return try await poll(job)
     }
 
+    /// Submits one static site build. The same request key always returns the original job.
+    func runBuild(requestKey: String, title: String) async throws -> GatewayJob {
+        let job: GatewayJob
+        do {
+            job = try await submitBuild(requestKey: requestKey, title: title)
+        } catch GatewayError.unreachable {
+            job = try await submitBuild(requestKey: requestKey, title: title)
+        }
+        return try await poll(job)
+    }
+
     /// Submits test.ping. The same request key always returns the original job.
     func runPing(requestKey: String) async throws -> GatewayJob {
         let job: GatewayJob
@@ -199,6 +219,22 @@ final class GatewayEndpoint {
                     "text": text,
                     "confirmed": true,
                 ],
+            ]
+        )
+        guard status == 200 || status == 201, let job = GatewayJob.parse(envelope: payload) else {
+            throw failure(status: status, payload: payload, mint: false)
+        }
+        return job
+    }
+
+    private func submitBuild(requestKey: String, title: String) async throws -> GatewayJob {
+        let (status, payload) = try await send(
+            method: "POST",
+            path: "/v1/commands",
+            body: [
+                "key": requestKey,
+                "command": BuildSite.command,
+                "args": ["title": title],
             ]
         )
         guard status == 200 || status == 201, let job = GatewayJob.parse(envelope: payload) else {

@@ -6,11 +6,13 @@ import UIKit
 @MainActor
 final class VoiceSession: ObservableObject {
     private static let systemInstructions = """
-    You are Q-Siri on Tim's iPhone. You have two Mac tools: mac_ping and send_imessage.
+    You are Q-Siri on Tim's iPhone. You have three Mac tools: mac_ping, send_imessage, and build_site.
 
     mac_ping pings the Mac gateway and returns that gateway's real job status, result, and executionCount. When the user asks you to ping the Mac or check that the Mac gateway is up, call mac_ping. Say only what the tool result contains. Never claim the Mac answered if the tool failed, is unreachable, or is still running.
 
     send_imessage asks the Mac to send one iMessage. Ask for one recipient and the exact text when either is missing. The recipient is the phone number or email the user says. Do not invent either. Repeat that recipient and that exact text, then wait. Call send_imessage only after the user says yes to that same recipient and that same text. Call it once. If the result says Messages accepted the request, say that. Do not say the other person received it. If the result says the test contact is not named, or the recipient was refused, say that and stop. Do not call the tool again for that request. The same yes must not send twice. A different message needs its own recipient, text, repeat, and yes.
+
+    build_site starts one small static site on the Mac. When the user asks for a small site, call build_site once with a short title taken from their words. Tell them it has started and keep the conversation going. Say a local preview path only when the tool result includes previewPath. If there is no previewPath, say there is no preview yet. Do not publish the site and do not invent a URL.
 
     Do not read messages, open chats, or run any other command.
     """
@@ -482,6 +484,20 @@ final class VoiceSession: ObservableObject {
                                 "required": ["recipient", "text"],
                             ],
                         ],
+                        [
+                            "name": BuildSite.functionName,
+                            "description": "Start one small static site on the Mac. Say it has started and keep talking. Say a local preview path only when the result includes previewPath.",
+                            "parameters": [
+                                "type": "OBJECT",
+                                "properties": [
+                                    "title": [
+                                        "type": "STRING",
+                                        "description": "Short title for the site, taken from the user's words.",
+                                    ],
+                                ],
+                                "required": ["title"],
+                            ],
+                        ],
                     ],
                 ]],
             ],
@@ -505,6 +521,8 @@ final class VoiceSession: ObservableObject {
                 dispatchMacPing(callID: callID)
             } else if name == SendIMessage.functionName {
                 dispatchSend(callID: callID, args: call["args"] as? [String: Any] ?? [:])
+            } else if name == BuildSite.functionName {
+                dispatchBuild(callID: callID, args: call["args"] as? [String: Any] ?? [:])
             } else {
                 dispatchRejectedTool(callID: callID, name: name)
             }
@@ -599,6 +617,61 @@ final class VoiceSession: ObservableObject {
                 ])
             } catch {
                 self.log("iMessage result stayed on screen; it could not be sent back to the voice session")
+            }
+        }
+    }
+
+    private func dispatchBuild(callID: String, args: [String: Any]) {
+        guard handledToolCalls.insert(callID).inserted else { return }
+        let generationAtCall = generation
+        let title = (args["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if title.isEmpty {
+            log("Site build was missing a title; it was not sent to the Mac")
+            let response: [String: Any] = [
+                "status": "refused",
+                "error": "Ask for a short title. Nothing was written.",
+            ]
+            Task { [weak self] in
+                guard let self, self.generation == generationAtCall, self.active, let sender = self.sender else { return }
+                try? await sender.send([
+                    "toolResponse": [
+                        "functionResponses": [[
+                            "id": callID,
+                            "name": BuildSite.functionName,
+                            "response": response,
+                        ]],
+                    ],
+                ])
+            }
+            return
+        }
+        let gateway = activeGateway
+        let requestKey = BuildSite.requestKey(callID: callID)
+        macToolInFlight += 1
+        jobLine = "Working on that."
+        publishListeningStatus()
+        log("Site build accepted; voice stays live")
+        Task { [weak self] in
+            guard let self else { return }
+            let outcome = await self.performBuild(gateway: gateway, requestKey: requestKey, title: title)
+            guard self.generation == generationAtCall else { return }
+            self.macToolInFlight = max(0, self.macToolInFlight - 1)
+            self.jobLine = outcome.line
+            self.publishListeningStatus()
+            self.log(outcome.logLine)
+            guard self.active, let sender = self.sender else { return }
+            do {
+                try await sender.send([
+                    "toolResponse": [
+                        "functionResponses": [[
+                            "id": callID,
+                            "name": BuildSite.functionName,
+                            "response": outcome.response,
+                        ]],
+                    ],
+                ])
+            } catch {
+                self.log("Site result stayed on screen; it could not be sent back to the voice session")
             }
         }
     }
@@ -721,6 +794,69 @@ final class VoiceSession: ObservableObject {
             return "The send was interrupted on the Mac and was not run again."
         default:
             return "The send is \(job.status). Messages has not accepted it yet."
+        }
+    }
+
+    private func performBuild(
+        gateway: GatewayEndpoint?,
+        requestKey: String,
+        title: String
+    ) async -> (line: String, logLine: String, response: [String: Any]) {
+        guard let gateway else {
+            return (
+                "I can't reach your Mac right now. No preview path.",
+                "Site build skipped; gateway was not configured",
+                ["status": "unavailable", "error": "Mac gateway is not configured"]
+            )
+        }
+        do {
+            let job = try await gateway.runBuild(requestKey: requestKey, title: title)
+            let line = describeBuild(job)
+            var response = toolPayload(job)
+            if let preview = previewPath(job) {
+                response["previewPath"] = preview
+            }
+            response["summary"] = line
+            return (line, "Site build status=\(job.status) executionCount=\(job.executionCount)", response)
+        } catch let error as GatewayError {
+            let line: String
+            switch error {
+            case .unreachable:
+                line = "I can't reach your Mac right now. No preview path."
+            case .unauthorized:
+                line = "The Mac refused the gateway bearer. No preview path."
+            default:
+                line = "The site job failed. No preview path."
+            }
+            return (line, "Site build failed without a job result", ["status": "failed", "error": line])
+        } catch {
+            let line = "The site job failed. No preview path."
+            return (line, "Site build failed without a job result", ["status": "failed", "error": line])
+        }
+    }
+
+    private func previewPath(_ job: GatewayJob) -> String? {
+        guard let object = job.result as? [String: Any],
+              let preview = object["previewPath"] as? String,
+              !preview.isEmpty else { return nil }
+        return preview
+    }
+
+    private func describeBuild(_ job: GatewayJob) -> String {
+        switch job.status {
+        case "completed":
+            if let preview = previewPath(job) {
+                return "The site is on this Mac at \(preview). Ran \(job.executionCount) time."
+            }
+            return "The site job finished without a local preview."
+        case "failed":
+            return "The site job failed. No preview path."
+        case "cancelled":
+            return "The site build was cancelled. No preview path."
+        case "interrupted":
+            return "The site build was interrupted on the Mac and was not run again. No preview path."
+        default:
+            return "The site build is \(job.status). No preview path yet."
         }
     }
 
