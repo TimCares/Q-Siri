@@ -7,6 +7,16 @@ enum GatewayError: Error {
     case mintRejected
     case unreachable
     case invalidResponse
+    case commandRejected(String)
+}
+
+enum SendIMessage {
+    static let functionName = "send_imessage"
+    static let command = "messages.send"
+
+    static func requestKey(callID: String) -> String {
+        MacPing.requestKey(callID: callID)
+    }
 }
 
 enum MacPing {
@@ -55,6 +65,9 @@ struct GatewayJob {
 
     var resultLine: String {
         guard let object = result as? [String: Any] else { return "No result field." }
+        if object["accepted"] as? Bool == true {
+            return "Messages accepted the request. That does not mean the other person received it."
+        }
         if object["pong"] as? Bool == true { return "Result: pong true." }
         if object["pong"] as? Bool == false { return "Result: pong false." }
         return "Result did not include pong."
@@ -152,6 +165,17 @@ final class GatewayEndpoint {
         return token
     }
 
+    /// Submits one confirmed iMessage. The same request key always returns the original job.
+    func runSend(requestKey: String, recipient: String, text: String) async throws -> GatewayJob {
+        let job: GatewayJob
+        do {
+            job = try await submitSend(requestKey: requestKey, recipient: recipient, text: text)
+        } catch GatewayError.unreachable {
+            job = try await submitSend(requestKey: requestKey, recipient: recipient, text: text)
+        }
+        return try await poll(job)
+    }
+
     /// Submits test.ping. The same request key always returns the original job.
     func runPing(requestKey: String) async throws -> GatewayJob {
         let job: GatewayJob
@@ -161,6 +185,26 @@ final class GatewayEndpoint {
             job = try await submitPing(requestKey: requestKey)
         }
         return try await poll(job)
+    }
+
+    private func submitSend(requestKey: String, recipient: String, text: String) async throws -> GatewayJob {
+        let (status, payload) = try await send(
+            method: "POST",
+            path: "/v1/commands",
+            body: [
+                "key": requestKey,
+                "command": SendIMessage.command,
+                "args": [
+                    "recipient": recipient,
+                    "text": text,
+                    "confirmed": true,
+                ],
+            ]
+        )
+        guard status == 200 || status == 201, let job = GatewayJob.parse(envelope: payload) else {
+            throw failure(status: status, payload: payload, mint: false)
+        }
+        return job
     }
 
     private func submitPing(requestKey: String) async throws -> GatewayJob {
@@ -230,6 +274,7 @@ final class GatewayEndpoint {
         if mint, status == 503 { return .geminiKeyMissing }
         let message = (payload as? [String: Any])?["error"] as? String ?? ""
         if message.localizedCaseInsensitiveContains("not configured") { return .geminiKeyMissing }
+        if !mint, status == 400, !message.isEmpty { return .commandRejected(message) }
         if mint { return .mintRejected }
         return .invalidResponse
     }

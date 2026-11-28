@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { parseCommand } from './commands.mjs';
+import { createMessagesSender } from './messages.mjs';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const REQUEST_KEY = /^[A-Za-z0-9._:-]{1,128}$/;
@@ -33,8 +34,9 @@ function publicJob(row) {
  * one execution per accepted request key, cancel waits until the worker settles,
  * and a dead process does not start the work again.
  */
-export function createRuntime(ledger) {
+export function createRuntime(ledger, options = {}) {
   const { db, transaction } = ledger;
+  const messages = options.messages ?? createMessagesSender({ contact: '' });
   const controllers = new Map();
   let accepting = true;
   let frozen = false;
@@ -98,7 +100,11 @@ export function createRuntime(ledger) {
       let status;
       let errorText = null;
       let resultJson = null;
-      if (current.status === 'cancelling' || error?.code === 'ABORT') {
+      const accepted = outcome === 'completed' && result?.accepted === true;
+      if (accepted) {
+        status = 'completed';
+        resultJson = JSON.stringify(result);
+      } else if (current.status === 'cancelling' || error?.code === 'ABORT') {
         status = 'cancelled';
       } else if (current.status !== 'running') {
         return;
@@ -122,7 +128,7 @@ export function createRuntime(ledger) {
     controllers.set(row.id, controller);
     Promise.resolve()
       .then(() => {
-        const spec = parseCommand(row.command, JSON.parse(row.args_json));
+        const spec = parseCommand(row.command, JSON.parse(row.args_json), { messages });
         return spec.run(spec.args, controller.signal, (text) => reportProgress(row.id, text));
       })
       .then((result) => finish(row.id, 'completed', result, null))
@@ -144,7 +150,7 @@ export function createRuntime(ledger) {
     if (typeof body.key !== 'string' || !REQUEST_KEY.test(body.key)) {
       throw httpError(400, 'Request key must be 1-128 characters: letters, numbers, dot, underscore, colon, or hyphen');
     }
-    const spec = parseCommand(body.command, body.args);
+    const spec = parseCommand(body.command, body.args, { messages });
     const argsJson = JSON.stringify(spec.args);
     const outcome = transaction(() => {
       const existing = db.prepare('SELECT * FROM jobs WHERE request_key = ?').get(body.key);

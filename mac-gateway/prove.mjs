@@ -262,7 +262,7 @@ async function main() {
     assert(unknown.status === 400, 'unknown command was accepted');
     const messages = await request(base, 'POST', '/v1/commands', { key: 'msg-1', command: 'messages.send', args: { text: 'hello' } });
     const messagesLookup = await request(base, 'GET', '/v1/jobs?requestKey=msg-1');
-    assert(messages.status === 400 && messages.json.error.includes('Messages'), 'messages command was not rejected');
+    assert(messages.status === 400 && messages.json.error.includes('not named'), 'unnamed contact did not refuse send');
     assert(messagesLookup.status === 404, 'rejected messages command created a job');
     evidence.scenarios.messagesCommandRejected = true;
 

@@ -2,7 +2,7 @@
 
 Minimal authenticated command gateway for Q-Siri. The phone submits a test command, reads durable job status and events, and cancels work. A long fixture does not block the next request. Repeating the same request key observes the original job and does not run it again.
 
-This directory is only the reachability spike. It does not send Messages, drive the Mac UI, or replace the iPhone voice app. `messages.*` is rejected and no job row is created.
+This directory is the phone's command path to the Mac. It can send one confirmed iMessage when a test contact is named. Until `QSIRI_IMESSAGE_CONTACT` is set to that phone number or email, `messages.send` is refused and Messages is not called. Other `messages.*` commands are still rejected, and no job row is created for a refusal. Tailscale is unchanged.
 
 Job rules follow the [CAR-4](https://github.com/TimCares/Q-Siri/tree/car-4/runtime-experiment/experiments/omp-runtime) durable controller: write the intent before work starts, keep a cancelling job until the worker settles, and do not replay leftover work after the process dies. Nothing here imports `experiments/omp-runtime/`.
 
@@ -87,6 +87,31 @@ On the iPhone, rebuild Q-Siri, enter that URL and the gateway bearer, leave the 
 
 The microphone loop does not wait on the gateway. A repeated spoken ping is a new request. A retry of the same tool-call id is not.
 
+## One confirmed iMessage
+
+The voice session asks for one recipient and the exact text, repeats both, and waits for a spoken yes. Only then does the phone submit `messages.send` with `confirmed: true`. The Mac calls Messages' own `send` command for that text, to that recipient, on the iMessage account. A return from `send` means Messages accepted the request. The voice says that. It does not say the other person received it.
+
+Do not set a contact until Tim names the one test contact. Leave the variable unset for every install until then. The gateway then refuses every send, including a request that already carries a recipient and text. The ready line shows `"imessageContactNamed":false`. Nothing is passed to Messages.
+
+When Tim names the contact, put that phone number or email in the same terminal before starting the gateway. Use an E.164 number such as `+15551234567`, or an email. A display name is not enough, and this path does not look through Contacts or chats.
+
+```sh
+read -rs QSIRI_IMESSAGE_CONTACT
+echo
+export QSIRI_IMESSAGE_CONTACT
+node mac-gateway/src/cli.mjs
+```
+
+`read -rs` keeps the contact off the screen. Restart the gateway after changing it. The ready line then shows `"imessageContactNamed":true` and does not print the contact.
+
+On the iPhone, rebuild Q-Siri and start a session the same way as the spoken ping. Say the recipient and the exact text. The voice repeats both. Say yes. The line under the status is the gateway result. An accepted send reads `Messages accepted the request. That does not mean the other person received it.` If the contact is still unnamed, it reads `The Mac will not send until the test contact is named.`
+
+The same spoken request uses one gateway key and cannot send twice. A different message needs its own recipient, text, repeat, and yes. If the recipient is not the named contact, the Mac refuses and does not call Messages.
+
+The first accepted send can raise an Automation prompt for the program that issues the command, asking to control Messages. Someone at the Mac has to allow it. Do not grant Full Disk Access. Do not open the Messages window to check delivery. If Messages does not return, look at the test contact's device before asking again.
+
+Leave the existing `tailscale serve` publication as it is. This does not add a Shortcut, a window click, or a second tunnel.
+
 If `geminiKeyConfigured` is false, Start tells you to set the key. With both gateway fields empty, the app can still paste a token from `python3 ios/tools/mint_token.py`, and that fallback cannot call the Mac.
 
 Check the mint contract and the non-blocking ping without a phone:
@@ -168,7 +193,8 @@ Commands:
 - `test.ping` with `{}` returns `{ "pong": true }`.
 - `test.sleep` with `{ "ms": 50-10000, "steps": 1-20 }` reports progress and can be cancelled.
 - `test.fail` records a fixture failure.
-- Anything else, including `messages.send`, is a `400` and creates no job.
+- `messages.send` with `{ "recipient", "text", "confirmed": true }` sends that one text on iMessage when `recipient` is the named test contact. The result `{ "accepted": true, "service": "iMessage", "receivedByOtherPerson": false }` means Messages accepted the request. While the contact is unnamed, the recipient differs, or `confirmed` is not true, the response is `400` and no job is created.
+- Anything else, including other `messages.*` commands, is a `400` and creates no job.
 
 `executionCount` is how many times a worker actually started. Reconnect, restart, and cancel must not increase it for an existing key.
 
@@ -180,7 +206,7 @@ State is `mac-gateway/.state/jobs.sqlite` (WAL, synchronous FULL) unless `QSIRI_
 
 ## Limits
 
-- Fixtures only. No shell, AppleScript, or Messages.
+- One confirmed iMessage, and only to the named test contact, through Messages' `send` command. No inbox read, no Full Disk Access, and no Messages window. An unnamed contact refuses before that command runs.
 - One Mac process owns the state directory.
 - Workers are cooperative. A future action has to honor cancel and must not block the Node event loop.
 - Crash recovery is process death (including `SIGKILL`), not a disk-failure or power-loss study.

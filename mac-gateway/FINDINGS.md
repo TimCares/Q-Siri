@@ -2,13 +2,13 @@
 
 ## Verdict
 
-**No-go** for adding a real Messages action next.
+**Go** for the authenticated test commands below. **No-go** for a real iMessage until Tim names the one test contact.
 
-The gateway, including the iPhone path Tim ran, is a **go** as a test-command substrate. This spike still rejects `messages.*`. Sending was outside the approved scope and needs its own approval.
+The phone path Tim ran is still the reachability record. With `QSIRI_IMESSAGE_CONTACT` unset, `messages.send` is refused and Messages is not called. A named contact is outside this proof.
 
 ## What passed
 
-Proof command: `node mac-gateway/prove.mjs`. Latest recorded run: `2026-11-28T14:47:18.967Z`, Node v26.13.1, darwin arm64. Full machine-readable result: [`evidence/local-proof.json`](evidence/local-proof.json). The client was a loopback HTTP stand-in for the phone. No token is in that file.
+Proof command: `node mac-gateway/prove.mjs`. Latest recorded run: `2026-11-28T17:26:06.759Z`, Node v26.13.1, darwin arm64. Full machine-readable result: [`evidence/local-proof.json`](evidence/local-proof.json). The client was a loopback HTTP stand-in for the phone. No token is in that file.
 
 | Required proof | Result |
 | --- | --- |
@@ -29,14 +29,13 @@ That closes the phone reachability check. The walkthrough in the README stops at
 ## What was not tested
 
 - A LAN address other than the tailnet HTTPS path.
-- Messages delivery, AppleScript, or any Mac UI automation.
+- A real Messages send. The proof keeps the test contact unnamed, so `messages.send` stops before Messages is called. Delivery was not checked.
 - Power loss, disk failure, or a pid that is recycled by an unrelated process. A live owner pid refuses a second gateway; a recycled pid can refuse startup even when the old process is gone.
 - More than one Mac, or a gateway left running as a login item.
 
-## Why Messages is no-go
+## Messages send
 
-1. The approved spike excludes sending Messages. The gateway has no send command, and the proof shows that family of commands is rejected.
-2. Restart does not replay work. That is the right default for a side effect such as a send, but a real Messages command still needs its own dry-run, idempotency rule, and a separate approval. Do not add it in this directory yet.
+The local proof still leaves `QSIRI_IMESSAGE_CONTACT` unset. `messages.send` then returns 400, creates no job, and does not call Messages. A named contact and a real send are outside this proof. Restart still does not replay a job, so the same request cannot send twice after a crash.
 
 ## Next step
 

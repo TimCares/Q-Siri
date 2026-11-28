@@ -1,12 +1,12 @@
 {
   "status": "passed",
-  "finishedAt": "2026-11-28T14:47:18.967Z",
+  "finishedAt": "2026-11-28T17:26:06.759Z",
   "node": "v26.13.1",
   "platform": "darwin",
   "arch": "arm64",
   "client": "loopback HTTP stand-in for the phone",
   "phoneOnTailscale": "untested",
-  "tailscale": "not_installed",
+  "tailscale": "installed_not_used",
   "scenarios": {
     "bindAndStateGuards": true,
     "authRejected": true,
@@ -19,7 +19,7 @@
       }
     },
     "concurrentWhileLongJob": {
-      "healthMaxMs": 2.076,
+      "healthMaxMs": 2.242,
       "quickCompletedWhileLongRunning": true,
       "longExecutionCount": 1,
       "reconnectReplays": 5

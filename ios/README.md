@@ -1,6 +1,6 @@
 # Q-Siri native voice prototype
 
-All app code lives in this subdirectory. Native SwiftUI, iOS 17+, no package dependencies. This is a reviewable implementation candidate. Voice on hardware was proved in the earlier iPhone session. This build adds one Mac tool, `mac_ping`, which submits the gateway's `test.ping` during a live conversation and shows that job's real result. A slow gateway call is polled off the microphone loop. The same Gemini function-call id keeps the same gateway request key.
+All app code lives in this subdirectory. Native SwiftUI, iOS 17+, no package dependencies. This is a reviewable implementation candidate. Voice on hardware was proved in the earlier iPhone session. This build calls the Mac during a live conversation. `mac_ping` submits `test.ping`. `send_imessage` submits one confirmed `messages.send` after the voice repeats the recipient and the exact text and hears yes. A slow gateway call is polled off the microphone loop. The same Gemini function-call id keeps the same gateway request key.
 
 ## Spoken ping
 
@@ -12,6 +12,17 @@ Use this path when the Mac gateway is already running. Full gateway install: [`m
 4. When the status says Listening, say “Ping the Mac.” The line under the status must match the gateway: `Result: pong true` and `Ran 1 time`. The spoken reply should match that line. If the Mac is unreachable, the line says so.
 
 If both gateway fields are empty, Start still accepts a pasted token from `python3 ios/tools/mint_token.py`. That fallback does not call the Mac. Filling in only one gateway field is refused.
+
+## One confirmed iMessage
+
+Use the same Mac session as the spoken ping. Leave `QSIRI_IMESSAGE_CONTACT` unset until Tim names the one test contact. The gateway install notes say how to set it later.
+
+1. Start the voice session as in the spoken ping.
+2. Say who should receive it, as a phone number or email, and say the exact text.
+3. Wait until the voice repeats both. Say yes only if both are right.
+4. The line under the status is the Mac result. An accepted send says Messages accepted the request and does not say the other person received it. While the contact is unnamed, the line says the Mac will not send.
+
+The same yes does not send twice. A different message needs its own repeat and yes. This does not read the inbox.
 
 ## Install on Tim’s iPhone
 
