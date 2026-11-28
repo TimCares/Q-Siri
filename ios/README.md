@@ -1,0 +1,39 @@
+# Q-Siri native voice prototype
+
+All app code lives in this subdirectory. Native SwiftUI, iOS 17+, no package dependencies. This is a reviewable implementation candidate, **not yet compiled or proved on hardware**. No Mac execution or tools are implemented.
+
+## Install on Tim’s iPhone
+
+1. Open `ios/QSiri.xcodeproj` in Xcode 27.2. Select the QSiri scheme, Signing & Capabilities, your existing development team, and a unique bundle identifier if needed. No paid account purchase is required by this project. Use the existing signing access available to you.
+2. Connect/unlock the iPhone 17 Pro running iOS 27.2, trust the Mac, and enable Developer Mode if requested. Select the phone as the run destination and Run. Resolve any compiler/signing error before proceeding; save exact diagnostics without credentials.
+3. First verify the existing Gemini project can use `gemini-3.8-live` in [Google AI Studio Live](https://aistudio.google.com/live?model=gemini-3.8-live). Sponsor/worker-model access does not prove Live entitlement. Do not buy access or raise quotas. If unavailable, stop live testing and report that restriction.
+4. In a local Mac terminal run `python3 ios/tools/mint_token.py`. Enter an existing Gemini API key only at its hidden terminal prompt. It is sent via HTTPS to Google to mint a single-use, model-scoped, ten-minute token. Nothing is written to disk. The ephemeral token is copied to the clipboard; paste it into the app’s secure field and tap Start within 60 seconds. Use Universal Clipboard or another secure local device transfer. The permanent key must never be pasted into the app, task comments, source, command arguments, or logs. The helper has no server/listener and performs no purchase/quota configuration.
+5. Allow microphone access. `Setup accepted` proves that this WebSocket setup was accepted. `Live` starts microphone streaming. Speak and verify actual returned audio separately. The token field clears on Start; a new token is needed after Stop or a failed attempt. Clear the clipboard after transfer. Do not share tokens or screenshots containing them.
+6. Stop ends capture, playback and network. Diagnostics contain route names, timing and lifecycle events, not audio/transcripts/token/error bodies. Share diagnostics through the app’s Share control after each route. Audio is sent to Google during an active session; use non-sensitive test sentences.
+
+For build checks on an unrestricted development Mac:
+
+```sh
+xcodebuild -project ios/QSiri.xcodeproj -scheme QSiri -configuration Debug \
+  -destination 'generic/platform=iOS' -derivedDataPath ios/build CODE_SIGNING_ALLOWED=NO build
+python3 -m unittest discover -s ios/tools -p 'test_*.py'
+```
+
+The current agent sandbox prevents Xcode loading CoreSimulator and prevents direct Swift type-checking. A successful local build and signed-device launch are still required.
+
+## Behavior and deliberate limits
+
+- `AVAudioEngine` voice processing plus `.playAndRecord` / `.voiceChat`; speaker default, Bluetooth HFP input/output available. Microphone converts to mono PCM16 LE at 16 kHz; Gemini output plays at 24 kHz. A2DP-only playback is intentionally not selected for the two-way AirPods test.
+- Automatic server voice activity detection controls response endpointing/barge-in. On `interrupted`, queued output is cleared while capture continues. Bounded upload/playback buffering stops rather than accumulating stale conversation audio.
+- Audio route changes, interruptions and media-service resets stop the session with a visible reason; select/check the route and restart with a fresh token. Automatic route recovery, session resumption and reconnect are not implemented. Eight-minute local limit bounds each test session. It does not impose an account spending cap.
+- Background audio mode requests continued audio while locked. Actual lock-screen behavior remains untested. No background start, wake word or always-listening behavior.
+- Latency log: last locally voiced packet (RMS threshold 0.015, silence confirmation 300 ms) to estimated first device playback of each model turn. Playback completion minus first buffer duration estimates onset. This includes endpoint/network/server delay but is **not a calibrated acoustic measurement**: background noise, quiet speech, echo and Bluetooth buffering can bias it. Record observer-measured audible latency alongside it. No latency acceptance threshold has been agreed.
+
+## Official references checked 2026-11-28
+
+- [Gemini 3.8 Live model](https://aistudio.google.com/docs/models/gemini-3.8-live): current documented Live model; actual project availability remains to be verified.
+- [Live audio formats](https://aistudio.google.com/docs/live-api) and [WebSocket protocol](https://aistudio.google.com/api-reference/live/bidi-generate-content).
+- [Ephemeral tokens](https://aistudio.google.com/docs/live-api/ephemeral-tokens): v1beta, token Authorization scheme, single-use lifetime.
+- Apple [voice processing](https://developer.apple.com/documentation/avfaudio/avaudioionode/setvoiceprocessingenabled(_:)) and [Bluetooth HFP routing](https://developer.apple.com/documentation/avfaudio/avaudiosession/categoryoptions-swift.struct/allowbluetoothhfp).
+
+Use [the device test protocol](docs/device-tests.md) for the required evidence. Until those checks pass, the recommendation is **no-go for Mac integration**.

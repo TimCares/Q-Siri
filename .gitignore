@@ -1,0 +1,8 @@
+.tmp/
+.DS_Store
+ios/build/
+*.xcuserstate
+xcuserdata/
+.env
+__pycache__/
+*.pyc

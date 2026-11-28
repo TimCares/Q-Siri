@@ -1,0 +1,215 @@
+import Foundation
+import AVFoundation
+import Combine
+import UIKit
+
+@MainActor
+final class VoiceSession: ObservableObject {
+    @Published var status = "Idle"
+    @Published var route = "No active route"
+    @Published var active = false
+    @Published var token = ""
+    @Published var model = "gemini-3.8-live"
+    @Published var logs: [String] = []
+    private let audio = AudioIO()
+    private var socket: URLSessionWebSocketTask?
+    private var connection: URLSession?
+    private var receiveTask: Task<Void, Never>?
+    private var sendTask: Task<Void, Never>?
+    private var deadline: Task<Void, Never>?
+    private var startupTimeout: Task<Void, Never>?
+    private var observers: [NSObjectProtocol] = []
+    private var generation = UUID()
+    private var ready = false
+    private var speechEnd: TimeInterval?
+    private var lastVoice: TimeInterval?
+    private var awaitingFirstAudio = true
+    private var turn = 0
+
+    init() {
+        let center = NotificationCenter.default
+        for name in [AVAudioSession.routeChangeNotification, AVAudioSession.interruptionNotification,
+                     AVAudioSession.mediaServicesWereResetNotification] {
+            observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                let event = note.name.rawValue
+                let isRouteChange = note.name == AVAudioSession.routeChangeNotification
+                Task { @MainActor in
+                    guard let self, self.active, self.ready else { return }
+                    let currentRoute = self.audio.route
+                    if isRouteChange && currentRoute == self.route { return }
+                    self.route = currentRoute
+                    self.stop("Audio event: \(event). Check route and restart with a fresh token.")
+                }
+            })
+        }
+        observers.append(center.addObserver(forName: UIApplication.protectedDataWillBecomeUnavailableNotification,
+                                             object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.log("Device locked/protected data unavailable") }
+        })
+    }
+
+    func log(_ text: String) {
+        let time = String(format: "%.3f", ProcessInfo.processInfo.systemUptime)
+        logs.append("\(time) \(text)")
+        if logs.count > 300 { logs.removeFirst(logs.count - 300) }
+    }
+
+    func start() {
+        guard !active else { return }
+        // Permanent API keys are intentionally unsupported in the client.
+        guard token.hasPrefix("auth_tokens/"), !model.isEmpty else {
+            status = "Enter an ephemeral auth_tokens/ token and Live model"; return
+        }
+        let credential = token
+        token = ""
+        active = true
+        status = "Requesting microphone permission"
+        generation = UUID()
+        let id = generation
+        receiveTask = Task { [weak self] in
+            guard let self else { return }
+            let allowed = await AVAudioApplication.requestRecordPermission()
+            guard self.active, self.generation == id else { return }
+            guard allowed else { self.stop("Microphone permission denied. Enable it in Settings."); return }
+            self.connect(credential: credential, id: id)
+        }
+    }
+
+    private func connect(credential: String, id: UUID) {
+        status = "Connecting"
+        log("Session start model=\(model) iOS=\(UIDevice.current.systemVersion)")
+        let url = URL(string: "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent")!
+        var request = URLRequest(url: url)
+        request.setValue("Token \(credential)", forHTTPHeaderField: "Authorization")
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 20
+        let session = URLSession(configuration: config)
+        connection = session
+        let ws = session.webSocketTask(with: request)
+        socket = ws
+        ws.maximumMessageSize = 2_000_000
+        ws.resume()
+        startupTimeout = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(20))
+            guard !Task.isCancelled, let self, self.active, self.generation == id, !self.ready else { return }
+            self.stop("Setup timed out. Check Live access and mint a fresh token.")
+        }
+        receiveTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                try await self.send(["setup": ["model": "models/\(self.model)",
+                                               "generationConfig": ["responseModalities": ["AUDIO"]]]], over: ws)
+                while !Task.isCancelled, self.active, self.generation == id {
+                    let message = try await ws.receive()
+                    guard self.active, self.generation == id else { break }
+                    let data: Data
+                    switch message {
+                    case .data(let value): data = value
+                    case .string(let value): data = Data(value.utf8)
+                    @unknown default: continue
+                    }
+                    let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] ?? [:]
+                    try self.handle(object, id: id, ws: ws)
+                }
+            } catch {
+                if self.active, self.generation == id {
+                    // Never log raw errors: URL/request descriptions may include credentials.
+                    self.stop("Connection/audio failed. Check Live entitlement, token, network and model.")
+                }
+            }
+        }
+    }
+
+    private func handle(_ object: [String: Any], id: UUID, ws: URLSessionWebSocketTask) throws {
+        if object["error"] != nil { stop("Gemini rejected session. Verify Live access/model/quota; no automatic retry."); return }
+        if object["goAway"] != nil { stop("Server session expiring. Restart with a fresh token."); return }
+        if object["setupComplete"] != nil, !ready {
+            startupTimeout?.cancel()
+            let stream = try audio.start { [weak self] in
+                Task { @MainActor in
+                    guard let self, self.active, self.generation == id else { return }
+                    self.stop("Microphone send backlog overflow; session stopped.")
+                }
+            }
+            ready = true
+            route = audio.route
+            status = "Live — listening and speaking"
+            log("Setup accepted; \(route)")
+            sendTask = Task { [weak self] in
+                guard let self else { return }
+                do {
+                    for await packet in stream {
+                        guard !Task.isCancelled, self.active, self.generation == id else { break }
+                        if packet.voiced {
+                            self.lastVoice = packet.capturedAt
+                            self.speechEnd = nil
+                        } else if let last = self.lastVoice, packet.capturedAt - last > 0.3 {
+                            self.speechEnd = last
+                        }
+                        try await self.send(["realtimeInput": ["audio": ["mimeType": "audio/pcm;rate=16000",
+                                                                                      "data": packet.data.base64EncodedString()]]], over: ws)
+                    }
+                } catch {
+                    if self.active, self.generation == id { self.stop("Audio upload failed") }
+                }
+            }
+            deadline = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(480))
+                guard !Task.isCancelled, let self, self.generation == id else { return }
+                self.stop("Eight-minute prototype session limit. Mint a fresh token to restart.")
+            }
+        }
+        guard let content = object["serverContent"] as? [String: Any] else { return }
+        if content["interrupted"] as? Bool == true {
+            audio.interrupt()
+            awaitingFirstAudio = true
+            log("Server barge-in: queued playback cleared")
+        }
+        if let turnData = content["modelTurn"] as? [String: Any],
+           let parts = turnData["parts"] as? [[String: Any]] {
+            for part in parts {
+                guard let inline = part["inlineData"] as? [String: Any],
+                      let mime = inline["mimeType"] as? String, mime.hasPrefix("audio/pcm"),
+                      let encoded = inline["data"] as? String, let data = Data(base64Encoded: encoded) else { continue }
+                let first = awaitingFirstAudio
+                awaitingFirstAudio = false
+                let end = speechEnd ?? lastVoice
+                if first { turn += 1 }
+                let turnNumber = turn
+                try audio.play(data) { [weak self] onset in
+                    guard let self, self.active, self.generation == id, first else { return }
+                    if let end, onset >= end {
+                        self.log("Turn \(turnNumber): local EOS → playback estimate \(Int((onset - end) * 1000)) ms")
+                    } else { self.log("Turn \(turnNumber): no reliable local speech endpoint") }
+                }
+            }
+        }
+        if content["turnComplete"] as? Bool == true {
+            awaitingFirstAudio = true
+            speechEnd = nil
+            lastVoice = nil
+            log("Model turn complete")
+        }
+    }
+
+    private func send(_ object: [String: Any], over ws: URLSessionWebSocketTask) async throws {
+        let data = try JSONSerialization.data(withJSONObject: object)
+        try await ws.send(.string(String(decoding: data, as: UTF8.self)))
+    }
+
+    func stop(_ reason: String) {
+        generation = UUID()
+        ready = false
+        active = false
+        receiveTask?.cancel(); receiveTask = nil
+        sendTask?.cancel(); sendTask = nil
+        deadline?.cancel(); deadline = nil
+        startupTimeout?.cancel(); startupTimeout = nil
+        socket?.cancel(with: .normalClosure, reason: nil); socket = nil
+        connection?.invalidateAndCancel(); connection = nil
+        audio.stop()
+        speechEnd = nil; lastVoice = nil; awaitingFirstAudio = true; turn = 0
+        status = reason
+        log(reason)
+    }
+}
