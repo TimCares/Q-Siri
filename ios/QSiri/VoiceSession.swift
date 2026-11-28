@@ -192,41 +192,25 @@ final class VoiceSession: ObservableObject {
             status = "Starting audio — waiting for microphone"
             log("Setup accepted; \(route)")
             log(audio.formatDescription)
+            // AirPods HFP often stops the graph before the first diagnostic tick;
+            // recover immediately so the first reply is not delayed ~2–5 s.
+            if !recoverStartupGraphIfNeeded() { return }
             let settleDeadline = ProcessInfo.processInfo.systemUptime + 8
             diagnosticsTask = Task { [weak self] in
+                var lastStatusLog = ProcessInfo.processInfo.systemUptime
                 while !Task.isCancelled {
-                    try? await Task.sleep(for: .seconds(2))
+                    let settlePoll = self?.settlingAudio == true
+                    try? await Task.sleep(for: .milliseconds(settlePoll ? 250 : 2000))
                     guard !Task.isCancelled, let self, self.active, self.generation == id else { return }
                     if self.settlingAudio, self.capturedPackets == 0,
                        ProcessInfo.processInfo.systemUptime >= settleDeadline {
                         self.stop("Audio startup did not produce microphone packets within 8 seconds. Check AirPods route and restart with a fresh token.")
                         return
                     }
-                    if !self.audio.isRunning {
-                        if self.capturedPackets == 0, self.receivedAudioBytes == 0, !self.retriedInitialGraph {
-                            self.retriedInitialGraph = true
-                            do {
-                                try self.audio.restartInitialGraph()
-                                self.route = self.audio.route
-                                self.log("Initial audio graph restarted once; route and capture format unchanged")
-                            } catch {
-                                self.stop("Audio startup recovery failed or route/format changed. Restart with a fresh token.")
-                                return
-                            }
-                        } else if self.settlingAudio, self.capturedPackets == 0, self.receivedAudioBytes == 0 {
-                            do {
-                                try self.audio.restartInitialGraph(allowRouteLabelChange: true)
-                                self.retriedInitialGraph = true
-                                self.route = self.audio.route
-                                self.log("Audio graph restarted after startup route settle; capture format unchanged")
-                            } catch {
-                                self.log("Audio engine still stopped while route settles; waiting for first microphone packet")
-                            }
-                        } else {
-                            self.stop("Audio engine stopped after setup. Check audio route and restart with a fresh token.")
-                            return
-                        }
-                    }
+                    if !self.recoverStartupGraphIfNeeded() { return }
+                    let now = ProcessInfo.processInfo.systemUptime
+                    guard now - lastStatusLog >= 2 else { continue }
+                    lastStatusLog = now
                     let db = Int(20 * log10(max(self.peakRMS, 0.000001)))
                     self.log("Audio: captured=\(self.capturedPackets) packets uploaded=\(self.uploadedBytes) bytes peak=\(db)dBFS received=\(self.receivedMessages) messages audio=\(self.receivedAudioBytes) bytes played=\(self.playedChunks) chunks queued=\(String(format: "%.2f", self.audio.bufferedSeconds))s")
                     if self.capturedPackets == 0 { self.log("No converted microphone packets yet; check input device/permission and runtime") }
@@ -305,6 +289,37 @@ final class VoiceSession: ObservableObject {
             lastVoice = nil
             log("Model turn complete")
         }
+    }
+
+    // Returns false when recovery failed and the session was stopped.
+    private func recoverStartupGraphIfNeeded() -> Bool {
+        guard active, !audio.isRunning else { return true }
+        if capturedPackets == 0, receivedAudioBytes == 0, !retriedInitialGraph {
+            retriedInitialGraph = true
+            do {
+                try audio.restartInitialGraph()
+                route = audio.route
+                log("Initial audio graph restarted once; route and capture format unchanged")
+                return true
+            } catch {
+                stop("Audio startup recovery failed or route/format changed. Restart with a fresh token.")
+                return false
+            }
+        }
+        if settlingAudio, capturedPackets == 0, receivedAudioBytes == 0 {
+            do {
+                try audio.restartInitialGraph(allowRouteLabelChange: true)
+                retriedInitialGraph = true
+                route = audio.route
+                log("Audio graph restarted after startup route settle; capture format unchanged")
+                return true
+            } catch {
+                log("Audio engine still stopped while route settles; waiting for first microphone packet")
+                return true
+            }
+        }
+        stop("Audio engine stopped after setup. Check audio route and restart with a fresh token.")
+        return false
     }
 
     private func send(_ object: [String: Any], over ws: URLSessionWebSocketTask) async throws {
