@@ -26,6 +26,7 @@ final class VoiceSession: ObservableObject {
     private var awaitingFirstAudio = true
     private var turn = 0
     private var diagnosticsTask: Task<Void, Never>?
+    private var retriedInitialGraph = false
     private var capturedPackets = 0
     private var uploadedBytes = 0
     private var receivedMessages = 0
@@ -131,6 +132,14 @@ final class VoiceSession: ObservableObject {
                     let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] ?? [:]
                     try self.handle(object, id: id, ws: ws)
                 }
+            } catch AudioIO.AudioFailure.playbackOverflow {
+                if self.active, self.generation == id {
+                    self.stop("Playback queue exceeded 20 seconds; stopped locally (not a confirmed network failure).")
+                }
+            } catch AudioIO.AudioFailure.invalidFormat {
+                if self.active, self.generation == id {
+                    self.stop("Audio format/buffer invalid; stopped locally.")
+                }
             } catch AudioIO.AudioFailure.engineNotRunning {
                 if self.active, self.generation == id {
                     self.stop("Audio engine did not stay running. Check input/output device and restart; no microphone audio uploaded.")
@@ -138,7 +147,14 @@ final class VoiceSession: ObservableObject {
             } catch {
                 if self.active, self.generation == id {
                     // Never log raw errors: URL/request descriptions may include credentials.
-                    self.stop("Connection/audio failed. Check Live entitlement, token, network and model.")
+                    let failure = error as NSError
+                    if failure.domain == NSURLErrorDomain {
+                        self.stop("WebSocket receive failed: URL error code \(failure.code), close code \(ws.closeCode.rawValue).")
+                    } else if failure.domain == NSCocoaErrorDomain, failure.code == 3840 {
+                        self.stop("Server message JSON could not be decoded.")
+                    } else {
+                        self.stop("Session failed: unclassified local/network error; close code \(ws.closeCode.rawValue).")
+                    }
                 }
             }
         }
@@ -159,19 +175,30 @@ final class VoiceSession: ObservableObject {
             }
             ready = true
             route = audio.route
-            status = "Live — listening and speaking"
+            status = "Starting audio — waiting for microphone"
             log("Setup accepted; \(route)")
             log(audio.formatDescription)
             diagnosticsTask = Task { [weak self] in
                 while !Task.isCancelled {
                     try? await Task.sleep(for: .seconds(2))
                     guard !Task.isCancelled, let self, self.active, self.generation == id else { return }
-                    guard self.audio.isRunning else {
-                        self.stop("Audio engine stopped after setup. Check audio route and restart with a fresh token.")
-                        return
+                    if !self.audio.isRunning {
+                        if self.capturedPackets == 0, self.receivedAudioBytes == 0, !self.retriedInitialGraph {
+                            self.retriedInitialGraph = true
+                            do {
+                                try self.audio.restartInitialGraph()
+                                self.log("Initial audio graph restarted once; route and capture format unchanged")
+                            } catch {
+                                self.stop("Audio startup recovery failed or route/format changed. Restart with a fresh token.")
+                                return
+                            }
+                        } else {
+                            self.stop("Audio engine stopped after setup. Check audio route and restart with a fresh token.")
+                            return
+                        }
                     }
                     let db = Int(20 * log10(max(self.peakRMS, 0.000001)))
-                    self.log("Audio: captured=\(self.capturedPackets) packets uploaded=\(self.uploadedBytes) bytes peak=\(db)dBFS received=\(self.receivedMessages) messages audio=\(self.receivedAudioBytes) bytes played=\(self.playedChunks) chunks")
+                    self.log("Audio: captured=\(self.capturedPackets) packets uploaded=\(self.uploadedBytes) bytes peak=\(db)dBFS received=\(self.receivedMessages) messages audio=\(self.receivedAudioBytes) bytes played=\(self.playedChunks) chunks queued=\(String(format: "%.2f", self.audio.bufferedSeconds))s")
                     if self.capturedPackets == 0 { self.log("No converted microphone packets yet; check input device/permission and runtime") }
                     self.peakRMS = 0
                 }
@@ -192,6 +219,10 @@ final class VoiceSession: ObservableObject {
                         try await self.send(["realtimeInput": ["audio": ["mimeType": "audio/pcm;rate=16000",
                                                                                       "data": packet.data.base64EncodedString()]]], over: ws)
                         self.uploadedBytes += packet.data.count
+                        if self.capturedPackets == 1 {
+                            self.status = "Live — listening and speaking"
+                            self.log("First microphone packet uploaded")
+                        }
                     }
                 } catch {
                     if self.active, self.generation == id { self.stop("Audio upload failed") }
@@ -257,6 +288,7 @@ final class VoiceSession: ObservableObject {
         connection?.invalidateAndCancel(); connection = nil
         audio.stop()
         speechEnd = nil; lastVoice = nil; awaitingFirstAudio = true; turn = 0
+        retriedInitialGraph = false
         capturedPackets = 0; uploadedBytes = 0; receivedMessages = 0
         receivedAudioBytes = 0; playedChunks = 0; peakRMS = 0
         status = reason

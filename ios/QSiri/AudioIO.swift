@@ -15,6 +15,9 @@ final class AudioIO {
     private let player = AVAudioPlayerNode()
     private var tapped = false
     private var queuedSeconds = 0.0
+    private var captureFormat: AVAudioFormat?
+    private var captureRoute = ""
+    static let playbackLimitSeconds = 20.0
     private var playbackGeneration = UUID()
     private let output = AVAudioFormat(commonFormat: .pcmFormatFloat32,
                                       sampleRate: 24_000, channels: 1, interleaved: false)!
@@ -25,6 +28,7 @@ final class AudioIO {
     }
 
     var isRunning: Bool { engine.isRunning }
+    var bufferedSeconds: Double { queuedSeconds }
 
     var formatDescription: String {
         let format = engine.inputNode.outputFormat(forBus: 0)
@@ -74,12 +78,26 @@ final class AudioIO {
                                    voiced: rms > 0.015, rms: rms)
             if case .dropped = continuation.yield(packet) { onDrop() }
         }
+        captureFormat = source
+        captureRoute = route
         tapped = true
         engine.prepare()
         try engine.start()
         player.play()
-        guard engine.isRunning else { throw AudioFailure.engineNotRunning }
         return stream
+    }
+
+    // A startup hardware negotiation can stop the graph after start() returns.
+    // Retry only before any upload/playback and only with exactly the same route
+    // and tap format; format changes require a fresh session/converter.
+    func restartInitialGraph() throws {
+        guard tapped, let captureFormat,
+              engine.inputNode.outputFormat(forBus: 0).isEqual(captureFormat),
+              route == captureRoute, queuedSeconds == 0 else { throw AudioFailure.engineNotRunning }
+        engine.prepare()
+        try engine.start()
+        player.play()
+        guard engine.isRunning else { throw AudioFailure.engineNotRunning }
     }
 
     // Completion uses device playback timing; subtracting the first chunk duration
@@ -88,7 +106,7 @@ final class AudioIO {
         guard data.count % 2 == 0, !data.isEmpty, data.count <= 480_000 else { throw AudioFailure.invalidFormat }
         let frames = data.count / 2
         let duration = Double(frames) / 24_000
-        guard queuedSeconds + duration < 4 else { throw AudioFailure.playbackOverflow }
+        guard queuedSeconds + duration <= Self.playbackLimitSeconds else { throw AudioFailure.playbackOverflow }
         guard let buffer = AVAudioPCMBuffer(pcmFormat: output, frameCapacity: AVAudioFrameCount(frames)),
               let samples = buffer.floatChannelData?[0] else { throw AudioFailure.invalidFormat }
         buffer.frameLength = AVAudioFrameCount(frames)
@@ -124,6 +142,8 @@ final class AudioIO {
         engine.stop()
         if engine.attachedNodes.contains(player) { engine.detach(player) }
         queuedSeconds = 0
+        captureFormat = nil
+        captureRoute = ""
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 

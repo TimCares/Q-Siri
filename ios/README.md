@@ -79,3 +79,13 @@ Apple says the switch appears only after initiating pairing with Xcode (or a pre
 [Apple's Developer Mode instructions](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device).
 
 A reported Simulator run showed `engine=false`, zero converted packets and zero uploads despite accepted Gemini setup. The app now rejects that stopped-engine startup and monitors for subsequent engine stops; it no longer leaves that failure showing Live. This improves failure reporting, not proof of recovery. Hardware format changes can stop the engine according to [Apple's engine notification documentation](https://developer.apple.com/documentation/foundation/nsnotification/name-swift.struct/avaudioengineconfigurationchange); the exact reason for this Simulator engine stopping remains unconfirmed.
+
+## Physical AirPods regression (2026-11-28)
+
+Tim reports audible conversation on iPhone/iOS 27.2 with both microphone and playback routed through AirPods. Three app playback-onset estimates were 1209, 1327 and 1231 ms (median 1231 ms); these remain uncalibrated local estimates. The session then stopped during speech; the app itself stayed running. This is partial hardware evidence, not the required ten-turn run.
+
+The initial four-second output queue could terminate faster-than-playback server bursts. The queue now permits up to 20 seconds (still bounded, immediately cleared on barge-in); overflow, invalid audio, JSON decoding and network receive errors have separate messages. Queue duration is included in diagnostics. Overflow is a hypothesis for the reported stop until a new run distinguishes it.
+
+For initial AirPods negotiation, an engine that stops before any microphone upload or received audio gets one restart only if the route and capture format are unchanged. Format/route changes or failed recovery stop explicitly; no automatic network reconnect occurs. Status remains Starting audio until the first microphone packet upload completes. This replaces the immediate-start guard described above. Initial graph recovery needs hardware verification.
+
+Rebuild and test a fresh AirPods session: verify first-start recovery if needed, request an approximately ten-second spoken answer, interrupt it, then complete three exchanges. Share the final diagnostics including queued seconds and any specific failure. Afterwards run the full built-in baseline before the complete AirPods test matrix.
