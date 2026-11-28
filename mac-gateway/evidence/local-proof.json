@@ -1,0 +1,62 @@
+{
+  "status": "passed",
+  "finishedAt": "2026-11-28T14:47:18.967Z",
+  "node": "v26.13.1",
+  "platform": "darwin",
+  "arch": "arm64",
+  "client": "loopback HTTP stand-in for the phone",
+  "phoneOnTailscale": "untested",
+  "tailscale": "not_installed",
+  "scenarios": {
+    "bindAndStateGuards": true,
+    "authRejected": true,
+    "messagesCommandRejected": true,
+    "submitDurableStatus": {
+      "status": "completed",
+      "executionCount": 1,
+      "result": {
+        "pong": true
+      }
+    },
+    "concurrentWhileLongJob": {
+      "healthMaxMs": 2.076,
+      "quickCompletedWhileLongRunning": true,
+      "longExecutionCount": 1,
+      "reconnectReplays": 5
+    },
+    "eventReconnect": {
+      "after": 6,
+      "newEvents": 2
+    },
+    "cancelRunning": {
+      "status": "cancelled",
+      "executionCount": 1
+    },
+    "cancelQueued": {
+      "executionCount": 0,
+      "queueFullRejected": true
+    },
+    "secondOwnerRefused": true,
+    "sqliteAfterKill": {
+      "ping": {
+        "status": "completed",
+        "executionCount": 1
+      },
+      "restart": {
+        "status": "running",
+        "executionCount": 1
+      }
+    },
+    "reconnectWithoutDuplicateExecution": {
+      "killedStatus": "interrupted",
+      "executionCount": 1,
+      "runningEvents": 1,
+      "sameKeyCreated": false,
+      "newWorkAfterRestart": true
+    }
+  },
+  "limits": {
+    "maxRunning": 2,
+    "maxQueued": 4
+  }
+}

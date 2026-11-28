@@ -4,6 +4,7 @@ ios/build/
 *.xcuserstate
 xcuserdata/
 .env
+.env.*
 __pycache__/
 *.pyc
 .paperclip-inbound/
