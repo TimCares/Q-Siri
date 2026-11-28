@@ -26,6 +26,10 @@ final class VoiceSession: ObservableObject {
     @Published var jobLine = ""
     @Published var model = "gemini-3.8-live"
     @Published var logs: [String] = []
+    @Published private(set) var micLive = false
+    @Published private(set) var speaking = false
+    @Published private(set) var macToolInFlight = 0
+    @Published private(set) var endedWithFailure = false
     private let audio = AudioIO()
     private var socket: URLSessionWebSocketTask?
     private var connection: URLSession?
@@ -52,7 +56,7 @@ final class VoiceSession: ObservableObject {
     private var sender: WebSocketSender?
     private var activeGateway: GatewayEndpoint?
     private var handledToolCalls = Set<String>()
-    private var macToolInFlight = 0
+    private var modelTurnOpen = false
     private static let gatewayURLKey = "qsiri.gateway.url"
     #if targetEnvironment(simulator)
     let runtimeLabel = "Simulator — microphone comes from your Mac. Use a physical iPhone for device tests."
@@ -113,18 +117,20 @@ final class VoiceSession: ObservableObject {
 
     func start() {
         guard !active else { return }
-        guard !model.isEmpty else { status = "Enter a Live model"; return }
+        guard !model.isEmpty else { status = "Enter a Live model"; endedWithFailure = true; return }
         saveGatewaySettings()
         let pasted = token.trimmingCharacters(in: .whitespacesAndNewlines)
         token = ""
         let gatewayPlan = prepareGateway()
         if case .failed(let reason) = gatewayPlan {
             status = reason
+            endedWithFailure = true
             log("Start blocked: gateway settings are incomplete; no connection attempted")
             return
         }
         if case .unused = gatewayPlan, !pasted.hasPrefix("auth_tokens/") {
             status = "Couldn't start the voice session. Add the Mac gateway, or paste a session token."
+            endedWithFailure = true
             log("Start blocked: no gateway and no session token; no connection attempted")
             return
         }
@@ -133,6 +139,7 @@ final class VoiceSession: ObservableObject {
         handledToolCalls.removeAll()
         macToolInFlight = 0
         activeGateway = nil
+        endedWithFailure = false
         active = true
         status = "Connecting…"
         generation = UUID()
@@ -300,6 +307,7 @@ final class VoiceSession: ObservableObject {
                         self.uploadedBytes += packet.data.count
                         if self.capturedPackets == 1 {
                             self.settlingAudio = false
+                            self.micLive = true
                             self.publishListeningStatus()
                             self.log("First microphone packet uploaded")
                         }
@@ -318,6 +326,8 @@ final class VoiceSession: ObservableObject {
         if content["interrupted"] as? Bool == true {
             audio.interrupt()
             awaitingFirstAudio = true
+            modelTurnOpen = false
+            speaking = false
             log("Server barge-in: queued playback cleared")
         }
         if let turnData = content["modelTurn"] as? [String: Any],
@@ -338,17 +348,22 @@ final class VoiceSession: ObservableObject {
                 let repaired = try audio.play(data, forceRebuild: forceRebuild) { [weak self] onset in
                     guard let self, self.active, self.generation == id else { return }
                     self.playedChunks += 1
+                    if !self.modelTurnOpen, self.audio.bufferedSeconds <= 0 { self.speaking = false }
                     guard first else { return }
                     if let end, onset >= end {
                         self.log("Turn \(turnNumber): local EOS → playback estimate \(Int((onset - end) * 1000)) ms")
                     } else { self.log("Turn \(turnNumber): no reliable local speech endpoint") }
                 }
+                modelTurnOpen = true
+                speaking = true
                 if repaired {
                     log("Playback path rebuilt after route/config settle; player reconnected")
                 }
             }
         }
         if content["turnComplete"] as? Bool == true {
+            modelTurnOpen = false
+            if audio.bufferedSeconds <= 0 { speaking = false }
             awaitingFirstAudio = true
             speechEnd = nil
             lastVoice = nil
@@ -387,10 +402,14 @@ final class VoiceSession: ObservableObject {
         return false
     }
 
-    func stop(_ reason: String) {
+    func stop(_ reason: String, failure: Bool = true) {
         generation = UUID()
         ready = false
         active = false
+        micLive = false
+        speaking = false
+        modelTurnOpen = false
+        endedWithFailure = failure
         receiveTask?.cancel(); receiveTask = nil
         sendTask?.cancel(); sendTask = nil
         deadline?.cancel(); deadline = nil

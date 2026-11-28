@@ -8,10 +8,18 @@ Use this path when the Mac gateway is already running. Full gateway install: [`m
 
 1. On the Mac, export `QSIRI_GATEWAY_TOKEN` and `QSIRI_GEMINI_API_KEY`, then start `node mac-gateway/src/cli.mjs`. The ready line should include `"geminiKeyConfigured":true`. Publish it with `tailscale serve` as in the gateway notes. The phone uses the `https://….ts.net` origin.
 2. Open this project in Xcode, select the iPhone, and Run.
-3. Enter the gateway URL and the gateway bearer. Leave the fallback session token empty. Tap Start. The Mac mints the Live credential; the Gemini key is not pasted into the phone.
+3. Tap Developer under the session control. Enter the gateway URL and the gateway bearer. Leave the fallback session token empty. Close the sheet and tap Start. The Mac mints the Live credential; the Gemini key is not pasted into the phone.
 4. When the status says Listening, say “Ping the Mac.” The line under the status must match the gateway: `Result: pong true` and `Ran 1 time`. The spoken reply should match that line. If the Mac is unreachable, the line says so.
 
 If both gateway fields are empty, Start still accepts a pasted token from `python3 ios/tools/mint_token.py`. That fallback does not call the Mac. Filling in only one gateway field is refused.
+
+## Orbital Glass screens
+
+The main screen is Direction A from the visual spec: status line, sphere and three orbits, job strip, and Start or Stop. Model, gateway, bearer, fallback token, route, and diagnostics are in the Developer sheet. The status and job lines are the strings the session already publishes.
+
+Debug builds can show each state without a live session. Open Developer, then State preview, and pick a state. Or launch with `-QSiriPreviewState listening` (also `idle`, `connecting`, `speaking`, `working`, `confirmation`, `confirmationAmbiguous`, `failure`). Start, Stop, Confirm, Cancel, and End session in a preview do not touch the voice session.
+
+A live session never shows the confirmation screen yet. The yes is still spoken and the phone does not know when a confirmation is pending.
 
 ## One confirmed iMessage
 
