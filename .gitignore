@@ -8,5 +8,5 @@ xcuserdata/
 __pycache__/
 *.pyc
 .paperclip-inbound/
-jobs/sites/
+jobs/
 ios/QSiri.xcodeproj/project.xcworkspace/xcuserdata/

@@ -4,10 +4,14 @@
   "pinnedBun": "1.4.5",
   "writer": "stand-in for the pinned launcher",
   "ohMyPiLaunched": false,
+  "requestKind": "non-page",
+  "jobRelative": "jobs/<job-id>",
   "filesInside": [
-    "index.html"
+    "notes.txt"
   ],
-  "previewRelative": "jobs/sites/<job-id>/index.html",
+  "previewRelative": "jobs/<job-id>/notes.txt",
+  "indexHtmlRequired": false,
+  "indexHtmlPresent": false,
   "outsideRefused": [
     "repo-root",
     "ios",

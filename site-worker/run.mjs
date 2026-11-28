@@ -1,5 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -37,15 +37,51 @@ function assertRealChild(parentReal, name) {
   return next;
 }
 
-/** Create jobs/sites/<job-id> under repoRoot, or refuse a link that points elsewhere. */
+/** Create jobs/<job-id> under repoRoot, or refuse a link that points elsewhere. */
 export function createJobDir(repoRoot, jobId) {
   if (typeof repoRoot !== 'string' || repoRoot.length === 0) throw refused('Request folder escaped its directory');
   if (typeof jobId !== 'string' || !UUID.test(jobId)) throw refused('Request folder escaped its directory');
   const root = realpathSync(repoRoot);
   const jobs = assertRealChild(root, 'jobs');
-  const sites = assertRealChild(jobs, 'sites');
-  const jobDir = assertRealChild(sites, jobId);
+  const jobDir = assertRealChild(jobs, jobId);
   return { repoRoot: root, jobDir };
+}
+
+/** Regular files inside the job folder. Skips the launcher scratch directory and does not follow links. */
+export function containedFiles(jobDir) {
+  const root = realpathSync(jobDir);
+  const found = [];
+  const walk = (dir) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (dir === root && entry.name === '.omp-home') continue;
+      const full = path.join(dir, entry.name);
+      if (entry.isSymbolicLink()) continue;
+      if (entry.isDirectory()) {
+        walk(full);
+        continue;
+      }
+      if (!entry.isFile()) continue;
+      const resolved = realpathSync(full);
+      const relative = path.relative(root, resolved);
+      if (relative.startsWith('..') || path.isAbsolute(relative)) throw refused('Request folder escaped its directory');
+      found.push(relative);
+    }
+  };
+  walk(root);
+  found.sort();
+  return found;
+}
+
+/** One local path when a file exists. A page is preferred when present, and is not required. */
+export function previewFor(jobDir, files) {
+  if (!Array.isArray(files) || files.length === 0) return null;
+  const chosen = files.includes('index.html') ? 'index.html' : files[0];
+  const resolved = realpathSync(path.join(jobDir, chosen));
+  const relative = path.relative(realpathSync(jobDir), resolved);
+  if (relative !== chosen || relative.startsWith('..') || path.isAbsolute(relative)) {
+    throw refused('Request folder escaped its directory');
+  }
+  return resolved;
 }
 
 export function sandboxProfile(jobDir) {
@@ -146,14 +182,20 @@ function sandboxedMain() {
         refusedCodes.push(error.code || 'UNKNOWN');
       }
     }
-    const indexExists = existsSync(path.join(jobDir, 'index.html'));
-    const ok = code === 0 && indexExists && refusedCodes.every((entry) => entry === 'EPERM');
+    let files = [];
+    let escaped = false;
+    try {
+      files = containedFiles(jobDir);
+    } catch {
+      escaped = true;
+    }
+    const ok = code === 0 && !escaped && refusedCodes.every((entry) => entry === 'EPERM');
     process.stdout.write(`${JSON.stringify({
       ok,
       launched: true,
       exitCode: code,
-      indexExists,
-      files: indexExists ? ['index.html'] : [],
+      escaped,
+      files,
       refused: refusedCodes,
     })}\n`);
     process.exitCode = ok ? 0 : 2;
@@ -205,12 +247,13 @@ function runSandboxed({ jobDir, text, bun, cli, probes, signal }) {
       }
       const line = stdout.trim().split('\n').findLast((entry) => entry.startsWith('{'));
       if (!line) {
-        reject(new Error(stderr.trim() || 'Open request failed before a page existed'));
+        reject(new Error(stderr.trim() || 'Open request did not finish'));
         return;
       }
       const report = JSON.parse(line);
       if (code !== 0 || !report.ok) {
-        reject(new Error('Open request failed before a page existed'));
+        const refusedWrite = Array.isArray(report.refused) && report.refused.some((entry) => entry !== 'EPERM');
+        reject(new Error(refusedWrite || report.escaped ? 'Outside write was not refused' : 'Open request did not finish'));
         return;
       }
       resolve(report);
@@ -218,21 +261,9 @@ function runSandboxed({ jobDir, text, bun, cli, probes, signal }) {
   });
 }
 
-function previewInside(jobDir) {
-  const indexPath = path.join(jobDir, 'index.html');
-  if (!existsSync(indexPath)) throw new Error('Open request failed before a page existed');
-  const resolved = realpathSync(indexPath);
-  const relative = path.relative(jobDir, resolved);
-  if (relative.startsWith('..') || path.isAbsolute(relative) || relative !== 'index.html') {
-    throw refused('Request folder escaped its directory');
-  }
-  if (readFileSync(resolved).length === 0) throw new Error('Open request failed before a page existed');
-  return resolved;
-}
-
 /**
- * Hand the user's words to pinned oh-my-pi inside jobs/sites/<job-id>.
- * previewPath is returned only after index.html exists in that folder.
+ * Hand the user's words to pinned oh-my-pi inside jobs/<job-id>.
+ * The job finishes when that worker finishes. previewPath is set only when a file is inside the folder.
  */
 export async function runOpenRequest({ repoRoot, ompRoot, jobId, text, signal, onProgress, probes = [] }) {
   if (signal?.aborted) throw abortError();
@@ -251,7 +282,7 @@ export async function runOpenRequest({ repoRoot, ompRoot, jobId, text, signal, o
     signal,
   });
   if (signal?.aborted) throw abortError();
-  if (!report.launched || !report.ok || report.refused.some((code) => code !== 'EPERM')) {
+  if (!report.launched || !report.ok || report.escaped || report.refused.some((code) => code !== 'EPERM')) {
     throw new Error('Outside write was not refused');
   }
   for (const probe of probes) {
@@ -259,9 +290,10 @@ export async function runOpenRequest({ repoRoot, ompRoot, jobId, text, signal, o
       throw new Error('Outside write was not refused');
     }
   }
+  const files = containedFiles(jobDir);
   return {
-    previewPath: previewInside(jobDir),
-    files: ['index.html'],
+    previewPath: previewFor(jobDir, files),
+    files,
     pinnedOhMyPi: install.version,
     pinnedBun: PINNED_BUN,
     launcherStarted: true,
