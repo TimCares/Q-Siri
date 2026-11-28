@@ -1,13 +1,24 @@
 # Q-Siri native voice prototype
 
-All app code lives in this subdirectory. Native SwiftUI, iOS 17+, no package dependencies. This is a reviewable implementation candidate, **built successfully by Tim; voice behavior is not yet proved on hardware**. No Mac execution or tools are implemented.
+All app code lives in this subdirectory. Native SwiftUI, iOS 17+, no package dependencies. This is a reviewable implementation candidate. Voice on hardware was proved in the earlier iPhone session. This build adds one Mac tool, `mac_ping`, which submits the gateway's `test.ping` during a live conversation and shows that job's real result. A slow gateway call is polled off the microphone loop. The same Gemini function-call id keeps the same gateway request key.
+
+## Spoken ping
+
+Use this path when the Mac gateway is already running. Full gateway install: [`mac-gateway/README.md`](../mac-gateway/README.md).
+
+1. On the Mac, export `QSIRI_GATEWAY_TOKEN` and `QSIRI_GEMINI_API_KEY`, then start `node mac-gateway/src/cli.mjs`. The ready line should include `"geminiKeyConfigured":true`. Publish it with `tailscale serve` as in the gateway notes. The phone uses the `https://….ts.net` origin.
+2. Open this project in Xcode, select the iPhone, and Run.
+3. Enter the gateway URL and the gateway bearer. Leave the fallback session token empty. Tap Start. The Mac mints the Live credential; the Gemini key is not pasted into the phone.
+4. When the status says Listening, say “Ping the Mac.” The line under the status must match the gateway: `Result: pong true` and `Ran 1 time`. The spoken reply should match that line. If the Mac is unreachable, the line says so.
+
+If both gateway fields are empty, Start still accepts a pasted token from `python3 ios/tools/mint_token.py`. That fallback does not call the Mac. Filling in only one gateway field is refused.
 
 ## Install on Tim’s iPhone
 
 1. Open `ios/QSiri.xcodeproj` in Xcode 27.2. Select the QSiri scheme, Signing & Capabilities, your existing development team, and a unique bundle identifier if needed. No paid account purchase is required by this project. Use the existing signing access available to you.
 2. Connect/unlock the iPhone 17 Pro running iOS 27.2, trust the Mac, and enable Developer Mode if requested. Select the phone as the run destination and Run. Resolve any compiler/signing error before proceeding; save exact diagnostics without credentials.
 3. First verify the existing Gemini project can use `gemini-3.8-live` in [Google AI Studio Live](https://aistudio.google.com/live?model=gemini-3.8-live). Sponsor/worker-model access does not prove Live entitlement. Do not buy access or raise quotas. If unavailable, stop live testing and report that restriction.
-4. In a local Mac terminal run `python3 ios/tools/mint_token.py`. Enter an existing Gemini API key only at its hidden terminal prompt. It is sent via HTTPS to Google to mint a single-use, model-scoped, ten-minute token. Nothing is written to disk. The ephemeral token is copied to the clipboard; paste it into the app’s secure field and tap Start within 60 seconds. Use Universal Clipboard or another secure local device transfer. The permanent key must never be pasted into the app, task comments, source, command arguments, or logs. The helper has no server/listener and performs no purchase/quota configuration.
+4. Skip this step when the spoken ping path above is configured. Otherwise, in a local Mac terminal run `python3 ios/tools/mint_token.py`. Enter an existing Gemini API key only at its hidden terminal prompt. It is sent via HTTPS to Google to mint a single-use, model-scoped, ten-minute token. Nothing is written to disk. The ephemeral token is copied to the clipboard; paste it into the app’s secure field and tap Start within 60 seconds. Use Universal Clipboard or another secure local device transfer. The permanent key must never be pasted into the app, task comments, source, command arguments, or logs. The helper has no server/listener and performs no purchase/quota configuration.
 5. Allow microphone access. `Setup accepted` proves that this WebSocket setup was accepted. `Live` starts microphone streaming. Speak and verify actual returned audio separately. The token field clears on Start; a new token is needed after Stop or a failed attempt. Clear the clipboard after transfer. Do not share tokens or screenshots containing them.
 6. Stop ends capture, playback and network. Diagnostics contain route names, timing and lifecycle events, not audio/transcripts/token/error bodies. Share diagnostics through the app’s Share control after each route. Audio is sent to Google during an active session; use non-sensitive test sentences.
 

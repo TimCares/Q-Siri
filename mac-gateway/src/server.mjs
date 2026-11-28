@@ -65,7 +65,7 @@ function parseAfter(url) {
   return value;
 }
 
-export function startServer({ host, port, token, runtime }) {
+export function startServer({ host, port, token, runtime, mintLiveToken = null }) {
   const server = http.createServer(async (req, res) => {
     const started = performance.now();
     let statusCode = 500;
@@ -78,6 +78,20 @@ export function startServer({ host, port, token, runtime }) {
       const url = new URL(req.url || '/', 'http://127.0.0.1');
       if (req.method === 'GET' && url.pathname === '/v1/health') {
         statusCode = send(res, 200, runtime.health());
+        return;
+      }
+      if (url.pathname === '/v1/live-token') {
+        if (req.method !== 'POST') {
+          statusCode = send(res, 405, { error: 'method not allowed' });
+          return;
+        }
+        if (typeof mintLiveToken !== 'function') {
+          statusCode = send(res, 503, { error: 'Gemini API key is not configured on the Mac' });
+          return;
+        }
+        const body = await readJson(req);
+        const minted = await mintLiveToken(body);
+        statusCode = send(res, 201, minted);
         return;
       }
       if (url.pathname === '/v1/commands') {

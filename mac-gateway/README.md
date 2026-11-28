@@ -66,6 +66,36 @@ curl -sS -X POST -H "Authorization: Bearer $QSIRI_GATEWAY_TOKEN" \
 
 A hit looks like `"cancelled": true`. The job then settles to `"status":"cancelled"`. While a sleep is running, `GET /v1/health` and another `test.ping` should both return without waiting for the sleep.
 
+## One spoken ping from the iPhone
+
+The voice app calls `test.ping` during a live session. Messages stays disabled. The long-lived Gemini key stays in this process. Each Start mints a new short-lived Live token. Minting is not a job and is not idempotent. Command keys still are: the phone derives `live:<function-call id>`, and a retry of that same id returns the original job.
+
+From the repository root, set the gateway bearer as above, then set the existing Gemini key the same way:
+
+```sh
+read -rs QSIRI_GEMINI_API_KEY
+echo
+export QSIRI_GEMINI_API_KEY
+node mac-gateway/src/cli.mjs
+```
+
+The ready line includes `"geminiKeyConfigured":true` when that variable is non-empty. It does not print the key or a Live token.
+
+Publish the running gateway with the Tailscale serve steps in the phone procedure below. The phone needs the `https://….ts.net` origin only, with no path.
+
+On the iPhone, rebuild Q-Siri, enter that URL and the gateway bearer, leave the fallback session token empty, and tap Start. When the status says Listening, say “Ping the Mac.” The line under the status is the gateway result. A finished ping reads `Result: pong true` and `Ran 1 time`. If the Mac cannot be reached, that line says so and does not claim success.
+
+The microphone loop does not wait on the gateway. A repeated spoken ping is a new request. A retry of the same tool-call id is not.
+
+If `geminiKeyConfigured` is false, Start tells you to set the key. With both gateway fields empty, the app can still paste a token from `python3 ios/tools/mint_token.py`, and that fallback cannot call the Mac.
+
+Check the mint contract and the non-blocking ping without a phone:
+
+```sh
+node --test mac-gateway/test-voice-wire.mjs
+node mac-gateway/prove.mjs
+```
+
 ## Phone procedure
 
 This is the whole phone path. It ends when the same shortcut returns the original completed job. Sign the Mac and the iPhone into Tailscale with the same account. GitHub sign-in is fine.
@@ -126,6 +156,7 @@ All routes require `Authorization: Bearer <token>`.
 | Request | Result |
 | --- | --- |
 | `GET /v1/health` | `{ ok, queued, running, cancelling }` |
+| `POST /v1/live-token` | Body `{}` or `{ "model" }`. `201` with a single-use `auth_tokens/…` credential. `503` when `QSIRI_GEMINI_API_KEY` is unset. The Gemini key is not returned. |
 | `POST /v1/commands` | Body `{ key, command, args }`. `201` on create, `200` when `key` matches the same command, `409` when `key` is reused for something else, `429` when 2 jobs are active and 4 are waiting. |
 | `GET /v1/jobs/:id` | Durable job record. |
 | `GET /v1/jobs?requestKey=` | Same record when the phone still has the key and lost the id. |

@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { assertBindAllowed } from './bind.mjs';
 import { openLedger, resolveStateDir } from './ledger.mjs';
 import { createRuntime } from './runtime.mjs';
+import { createLiveMinter } from './live-token.mjs';
 import { startServer } from './server.mjs';
 
 const gatewayRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -53,7 +54,14 @@ try {
 }
 
 const runtime = createRuntime(ledger);
-const server = startServer({ host, port, token, runtime });
+const liveMinter = createLiveMinter({ apiKey: process.env.QSIRI_GEMINI_API_KEY ?? '' });
+const server = startServer({
+  host,
+  port,
+  token,
+  runtime,
+  mintLiveToken: (body) => liveMinter.mint(body),
+});
 server.on('listening', () => {
   const address = server.address();
   console.log(JSON.stringify({
@@ -62,6 +70,7 @@ server.on('listening', () => {
     port: address.port,
     maxRunning,
     maxQueued,
+    geminiKeyConfigured: liveMinter.configured,
   }));
 });
 server.on('error', (error) => {

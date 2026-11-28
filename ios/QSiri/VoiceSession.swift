@@ -5,10 +5,13 @@ import UIKit
 
 @MainActor
 final class VoiceSession: ObservableObject {
-    @Published var status = "Idle"
+    @Published var status = "Ready when you are."
     @Published var route = "No active route"
     @Published var active = false
     @Published var token = ""
+    @Published var gatewayURL = ""
+    @Published var gatewayToken = ""
+    @Published var jobLine = ""
     @Published var model = "gemini-3.8-live"
     @Published var logs: [String] = []
     private let audio = AudioIO()
@@ -34,6 +37,11 @@ final class VoiceSession: ObservableObject {
     private var receivedAudioBytes = 0
     private var playedChunks = 0
     private var peakRMS: Float = 0
+    private var sender: WebSocketSender?
+    private var activeGateway: GatewayEndpoint?
+    private var handledToolCalls = Set<String>()
+    private var macToolInFlight = 0
+    private static let gatewayURLKey = "qsiri.gateway.url"
     #if targetEnvironment(simulator)
     let runtimeLabel = "Simulator — microphone comes from your Mac. Use a physical iPhone for device tests."
     #else
@@ -43,6 +51,8 @@ final class VoiceSession: ObservableObject {
     #endif
 
     init() {
+        gatewayURL = UserDefaults.standard.string(forKey: Self.gatewayURLKey) ?? ""
+        gatewayToken = GatewayKeychain.load() ?? ""
         let center = NotificationCenter.default
         for name in [AVAudioSession.routeChangeNotification, AVAudioSession.interruptionNotification,
                      AVAudioSession.mediaServicesWereResetNotification] {
@@ -81,22 +91,38 @@ final class VoiceSession: ObservableObject {
         if logs.count > 300 { logs.removeFirst(logs.count - 300) }
     }
 
+    func saveGatewaySettings() {
+        let url = gatewayURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let bearer = gatewayToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        UserDefaults.standard.set(url, forKey: Self.gatewayURLKey)
+        if bearer.isEmpty { GatewayKeychain.delete() }
+        else { GatewayKeychain.save(bearer) }
+    }
+
     func start() {
         guard !active else { return }
-        // Permanent API keys are intentionally unsupported in the client.
-        token = token.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard token.hasPrefix("auth_tokens/") else {
-            token = ""
-            status = "Session token needed. Run the Mac helper, then paste its copied token here."
-            log("Start blocked: missing or invalid session token; no connection attempted")
+        guard !model.isEmpty else { status = "Enter a Live model"; return }
+        saveGatewaySettings()
+        let pasted = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        token = ""
+        let gatewayPlan = prepareGateway()
+        if case .failed(let reason) = gatewayPlan {
+            status = reason
+            log("Start blocked: gateway settings are incomplete; no connection attempted")
             return
         }
-        guard !model.isEmpty else { status = "Enter a Live model"; return }
-        let credential = token
-        token = ""
+        if case .unused = gatewayPlan, !pasted.hasPrefix("auth_tokens/") {
+            status = "Couldn't start the voice session. Add the Mac gateway, or paste a session token."
+            log("Start blocked: no gateway and no session token; no connection attempted")
+            return
+        }
         logs.removeAll(keepingCapacity: true)
+        jobLine = ""
+        handledToolCalls.removeAll()
+        macToolInFlight = 0
+        activeGateway = nil
         active = true
-        status = "Requesting microphone permission"
+        status = "Connecting…"
         generation = UUID()
         let id = generation
         receiveTask = Task { [weak self] in
@@ -104,12 +130,35 @@ final class VoiceSession: ObservableObject {
             let allowed = await AVAudioApplication.requestRecordPermission()
             guard self.active, self.generation == id else { return }
             guard allowed else { self.stop("Microphone permission denied. Enable it in Settings."); return }
+            let credential: String
+            switch gatewayPlan {
+            case .failed(let reason):
+                self.stop(reason)
+                return
+            case .ready(let endpoint):
+                do {
+                    credential = try await endpoint.mintLiveToken(model: self.model)
+                    guard self.active, self.generation == id else { return }
+                    self.activeGateway = endpoint
+                    self.log("Mac minted a short-lived voice credential")
+                } catch {
+                    self.stop(self.mintFailureCopy(error))
+                    return
+                }
+            case .unused:
+                guard pasted.hasPrefix("auth_tokens/") else {
+                    self.stop("Couldn't start the voice session. Add the Mac gateway, or paste a session token from the Mac helper.")
+                    return
+                }
+                credential = pasted
+                self.log("Using a pasted session token; Mac mint was not configured")
+            }
             self.connect(credential: credential, id: id)
         }
     }
 
     private func connect(credential: String, id: UUID) {
-        status = "Connecting"
+        status = "Connecting…"
         log(runtimeLabel)
         log("Session start model=\(model) iOS=\(UIDevice.current.systemVersion)")
         let url = URL(string: "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContentConstrained")!
@@ -121,6 +170,8 @@ final class VoiceSession: ObservableObject {
         connection = session
         let ws = session.webSocketTask(with: request)
         socket = ws
+        let outgoing = WebSocketSender(task: ws)
+        sender = outgoing
         ws.maximumMessageSize = 2_000_000
         ws.resume()
         startupTimeout = Task { [weak self] in
@@ -131,8 +182,7 @@ final class VoiceSession: ObservableObject {
         receiveTask = Task { [weak self] in
             guard let self else { return }
             do {
-                try await self.send(["setup": ["model": "models/\(self.model)",
-                                               "generationConfig": ["responseModalities": ["AUDIO"]]]], over: ws)
+                try await outgoing.send(self.setupMessage())
                 while !Task.isCancelled, self.active, self.generation == id {
                     let message = try await ws.receive()
                     guard self.active, self.generation == id else { break }
@@ -175,6 +225,9 @@ final class VoiceSession: ObservableObject {
 
     private func handle(_ object: [String: Any], id: UUID, ws: URLSessionWebSocketTask) throws {
         receivedMessages += 1
+        if let toolCall = object["toolCall"] as? [String: Any] {
+            acceptToolCall(toolCall)
+        }
         if object["error"] != nil { stop("Gemini rejected session. Verify Live access/model/quota; no automatic retry."); return }
         if object["goAway"] != nil { stop("Server session expiring. Restart with a fresh token."); return }
         if object["setupComplete"] != nil, !ready {
@@ -230,12 +283,12 @@ final class VoiceSession: ObservableObject {
                         } else if let last = self.lastVoice, packet.capturedAt - last > 0.3 {
                             self.speechEnd = last
                         }
-                        try await self.send(["realtimeInput": ["audio": ["mimeType": "audio/pcm;rate=16000",
-                                                                                      "data": packet.data.base64EncodedString()]]], over: ws)
+                        try await self.sender?.send(["realtimeInput": ["audio": ["mimeType": "audio/pcm;rate=16000",
+                                                                                      "data": packet.data.base64EncodedString()]]])
                         self.uploadedBytes += packet.data.count
                         if self.capturedPackets == 1 {
                             self.settlingAudio = false
-                            self.status = "Live — listening and speaking"
+                            self.publishListeningStatus()
                             self.log("First microphone packet uploaded")
                         }
                     }
@@ -322,11 +375,6 @@ final class VoiceSession: ObservableObject {
         return false
     }
 
-    private func send(_ object: [String: Any], over ws: URLSessionWebSocketTask) async throws {
-        let data = try JSONSerialization.data(withJSONObject: object)
-        try await ws.send(.string(String(decoding: data, as: UTF8.self)))
-    }
-
     func stop(_ reason: String) {
         generation = UUID()
         ready = false
@@ -336,6 +384,8 @@ final class VoiceSession: ObservableObject {
         deadline?.cancel(); deadline = nil
         diagnosticsTask?.cancel(); diagnosticsTask = nil
         startupTimeout?.cancel(); startupTimeout = nil
+        sender = nil
+        activeGateway = nil
         socket?.cancel(with: .normalClosure, reason: nil); socket = nil
         connection?.invalidateAndCancel(); connection = nil
         audio.stop()
@@ -344,7 +394,197 @@ final class VoiceSession: ObservableObject {
         settlingAudio = false
         capturedPackets = 0; uploadedBytes = 0; receivedMessages = 0
         receivedAudioBytes = 0; playedChunks = 0; peakRMS = 0
+        macToolInFlight = 0
         status = reason
         log(reason)
+    }
+
+    private enum GatewayPreparation {
+        case unused
+        case ready(GatewayEndpoint)
+        case failed(String)
+    }
+
+    private func prepareGateway() -> GatewayPreparation {
+        let url = gatewayURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let bearer = gatewayToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        if url.isEmpty && bearer.isEmpty { return .unused }
+        if url.isEmpty || bearer.isEmpty {
+            return .failed("Couldn't start the voice session. The Mac gateway needs both its URL and bearer.")
+        }
+        guard let endpoint = GatewayEndpoint(urlString: url, bearer: bearer) else {
+            return .failed("Couldn't start the voice session. The gateway URL needs to be an http or https address, and the bearer must be at least 16 characters.")
+        }
+        return .ready(endpoint)
+    }
+
+    private func mintFailureCopy(_ error: Error) -> String {
+        guard let gatewayError = error as? GatewayError else {
+            return "Couldn't start the voice session. The Mac could not mint a voice credential."
+        }
+        switch gatewayError {
+        case .unauthorized:
+            return "Couldn't start the voice session. The gateway bearer was rejected."
+        case .geminiKeyMissing:
+            return "Couldn't start the voice session. Set the Gemini key on the Mac and leave the gateway running."
+        case .unreachable:
+            return "I can't reach your Mac right now."
+        case .mintRejected, .invalidResponse:
+            return "Couldn't start the voice session. The Mac could not mint a voice credential."
+        }
+    }
+
+    private func setupMessage() -> [String: Any] {
+        [
+            "setup": [
+                "model": "models/\(model)",
+                "generationConfig": ["responseModalities": ["AUDIO"]],
+                "systemInstruction": [
+                    "parts": [[
+                        "text": "You are Q-Siri on Tim's iPhone. You have one Mac tool, mac_ping. It pings the Mac gateway and returns that gateway's real job status, result, and executionCount. When the user asks you to ping the Mac or check that the Mac gateway is up, call mac_ping. Say only what the tool result contains. Never claim the Mac answered if the tool failed, is unreachable, or is still running. Do not send messages or run any other command.",
+                    ]],
+                ],
+                "tools": [[
+                    "functionDeclarations": [[
+                        "name": MacPing.functionName,
+                        "description": "Ping the Mac gateway. Returns the real job status, result, and executionCount. executionCount 1 means this request ran once.",
+                        "parameters": [
+                            "type": "OBJECT",
+                            "properties": [String: String](),
+                        ],
+                    ]],
+                ]],
+            ],
+        ]
+    }
+
+    private func publishListeningStatus() {
+        guard active, capturedPackets > 0 else { return }
+        status = macToolInFlight > 0 ? "Listening — Working on that." : "Listening."
+    }
+
+    private func acceptToolCall(_ toolCall: [String: Any]) {
+        guard let calls = toolCall["functionCalls"] as? [[String: Any]] else { return }
+        for call in calls {
+            guard let name = call["name"] as? String else { continue }
+            guard let callID = call["id"] as? String, !callID.isEmpty else {
+                log("Tool call had no id; it was not sent to the Mac")
+                continue
+            }
+            if name == MacPing.functionName {
+                dispatchMacPing(callID: callID)
+            } else {
+                dispatchRejectedTool(callID: callID, name: name)
+            }
+        }
+    }
+
+    private func dispatchMacPing(callID: String) {
+        guard handledToolCalls.insert(callID).inserted else { return }
+        let generationAtCall = generation
+        let gateway = activeGateway
+        let requestKey = MacPing.requestKey(callID: callID)
+        macToolInFlight += 1
+        jobLine = "Working on that."
+        publishListeningStatus()
+        log("Mac ping accepted; voice stays live")
+        Task { [weak self] in
+            guard let self else { return }
+            let outcome = await self.performMacPing(gateway: gateway, requestKey: requestKey)
+            guard self.generation == generationAtCall else { return }
+            self.macToolInFlight = max(0, self.macToolInFlight - 1)
+            self.jobLine = outcome.line
+            self.publishListeningStatus()
+            self.log(outcome.logLine)
+            guard self.active, let sender = self.sender else { return }
+            do {
+                try await sender.send([
+                    "toolResponse": [
+                        "functionResponses": [[
+                            "id": callID,
+                            "name": MacPing.functionName,
+                            "response": outcome.response,
+                        ]],
+                    ],
+                ])
+            } catch {
+                self.log("Mac ping result stayed on screen; it could not be sent back to the voice session")
+            }
+        }
+    }
+
+    private func dispatchRejectedTool(callID: String, name: String) {
+        guard handledToolCalls.insert(callID).inserted else { return }
+        let generationAtCall = generation
+        log("Rejected tool \(name); it was not sent to the Mac")
+        Task { [weak self] in
+            guard let self, self.generation == generationAtCall, self.active, let sender = self.sender else { return }
+            try? await sender.send([
+                "toolResponse": [
+                    "functionResponses": [[
+                        "id": callID,
+                        "name": name,
+                        "response": ["error": "That tool is outside this demo."],
+                    ]],
+                ],
+            ])
+        }
+    }
+
+    private func performMacPing(gateway: GatewayEndpoint?, requestKey: String) async -> (line: String, logLine: String, response: [String: Any]) {
+        guard let gateway else {
+            return (
+                "I can't reach your Mac right now.",
+                "Mac ping skipped; gateway was not configured",
+                ["status": "unavailable", "error": "Mac gateway is not configured"]
+            )
+        }
+        do {
+            let job = try await gateway.runPing(requestKey: requestKey)
+            return (describe(job), "Mac ping status=\(job.status) executionCount=\(job.executionCount)", toolPayload(job))
+        } catch let error as GatewayError {
+            let line: String
+            switch error {
+            case .unreachable:
+                line = "I can't reach your Mac right now."
+            case .unauthorized:
+                line = "Mac ping failed: the gateway bearer was rejected."
+            default:
+                line = "Mac ping failed. Nothing was marked done."
+            }
+            return (line, "Mac ping failed without a job result", ["status": "failed", "error": line])
+        } catch {
+            return (
+                "Mac ping failed. Nothing was marked done.",
+                "Mac ping failed without a job result",
+                ["status": "failed", "error": "Mac ping failed"]
+            )
+        }
+    }
+
+    private func describe(_ job: GatewayJob) -> String {
+        switch job.status {
+        case "completed":
+            return "Mac ping finished. \(job.resultLine) Ran \(job.executionCount) time."
+        case "failed":
+            return "Mac ping failed: \(job.error ?? "unknown"). Nothing was marked done."
+        case "cancelled":
+            return "Mac ping was cancelled."
+        case "interrupted":
+            return "Mac ping was interrupted on the Mac and was not run again."
+        default:
+            return "Mac ping is \(job.status)."
+        }
+    }
+
+    private func toolPayload(_ job: GatewayJob) -> [String: Any] {
+        var payload: [String: Any] = [
+            "status": job.status,
+            "executionCount": job.executionCount,
+        ]
+        if let result = job.result { payload["result"] = result }
+        if let error = job.error { payload["error"] = error }
+        if job.status == "completed" { payload["summary"] = job.resultLine }
+        return payload
     }
 }
