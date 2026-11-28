@@ -89,3 +89,47 @@ The initial published commit a1f5d92 was inspected directly through GitHub: all 
 Cross-directory testing found cwd-relative state/evidence paths and a scratch dependency symlink in the local setup. Those were fixed with paths.mjs and the caller-independent run.mjs launcher; dependencies and prior scratch database/cache state were moved into the experiment. layout-check.mjs runs preflight, native SDK, default controller and frozen install from the experiment's parent with inherited cache/profile/temp variables deliberately pointing outside. It verifies the parent listing is unchanged, the default database is under .state, dependencies are local, and escaping state paths are rejected. evidence/layout.json records the passing regression. This is a functional confinement check for the supplied commands, not a replacement for filesystem sandboxing or protection against concurrent malicious symlink changes.
 
 The separate real-provider access blocker is unchanged. All rerun results remain synthetic.
+
+## Gemini candidate and secure local entry (28 November 2026)
+
+Gemini is the first candidate for the remaining real-model checks. The reported AI Studio “Default Gemini API Key” screenshot supplies no usable credential. Tier 1 is not evidence of a sponsored balance, eligible credit, or successful model request. No authenticated Gemini request has been made.
+
+### Verified against the installed pin
+
+The existing `@oh-my-pi/pi-ai@19.2.1` implementation in [google.ts at the pinned commit](https://github.com/can1357/oh-my-pi/blob/b55cd1bb664d8ab46ddc77f2a34eb47555dbf1ac/packages/ai/src/providers/google.ts) resolves `options.apiKey || getEnvApiKey(model.provider)` and sends it in the `x-goog-api-key` header. The installed provider catalog maps provider `google` to `GEMINI_API_KEY`. The provider's request path is `/v1beta/models/<model.id>:streamGenerateContent`.
+
+Inspected source SHA-256:
+- `providers/google.ts`: `81b79ae7909c7fce7a52e41e8df662a756a340ac31ce137da8b0f964ca4dd6ff`
+- `env-api-key.ts`: `fca4963934d4a766a6a0b765029cc0ddef83edc25e3c80b7bd6f514220a1f000`
+
+No upgrade is needed for this credential path. Use this pin's `GEMINI_API_KEY`, rather than assuming every environment alias supported by Google's own SDK also works in OMP. Explicit in-memory `apiKey` is another supported provider option, but the key must never be hard-coded in a source file. Neither path exports an existing Paperclip account automatically. Do not change the development agents' provider/model configuration.
+
+### Secure local terminal entry
+
+Tim can run the following in a private local **zsh** terminal. Replace only the launcher path. The key is typed or pasted at the hidden prompt, not into the command, a task comment, Git, a .env file, or shell startup configuration.
+
+```zsh
+(
+  set +x
+  read -rs 'GEMINI_API_KEY?Gemini API key (hidden; local terminal only): ' || exit 1
+  printf '\n'
+  [[ -n "$GEMINI_API_KEY" ]] || exit 1
+  export GEMINI_API_KEY
+  trap 'unset GEMINI_API_KEY' EXIT
+  node /absolute/path/to/experiments/omp-runtime/run.mjs preflight
+)
+```
+
+This snippet was checked with `zsh -n`; it was **not** executed with a real key. The variable exists only in this subshell and its child processes and is removed on exit. The launcher retains the existing experiment-local caches/temp/profile paths. It does not store the key. The preflight records only the boolean presence of the variable; it makes no provider call and proves neither authentication nor model availability. Closing the subshell also means a later Paperclip run does not inherit this key. An actual bounded probe must run within the same locally authenticated process or use a separately supported secure environment binding; do not forward the key through task messages. Ordinary local processes with sufficient OS privileges can inspect process environments, so this is process-local entry rather than a credential vault.
+
+Google documents environment-variable authentication in [Using Gemini API keys](https://aistudio.google.com/docs/api-key). The shorter-lived entry above uses that mechanism without writing a persistent shell export.
+
+### Before any real model request
+
+Confirm the hackathon project's currently applicable allowance in AI Studio's [Usage](https://aistudio.google.com/usage) and [Billing](https://aistudio.google.com/billing) views: project identity, existing eligible free quota or credits, credit applicability to the Gemini Developer API, expiry/balance where applicable, and whether requests could charge a payment method. Do not enable billing, buy/prepay credits, enable auto-reload, increase quota, or assume a general Cloud/hackathon credit covers this endpoint. If existing terms require any new purchase or unclear additional charges, keep provider checks blocked.
+
+Google's [billing guidance](https://aistudio.google.com/docs/billing) distinguishes tiers from available credit and imposes applicability conditions on promotional credits; [pricing](https://ai.google.dev/gemini-api/docs/pricing) is model-specific. These sources were read on 28 November 2026; the screenshot does not establish which terms apply to Tim's project. Record only non-secret confirmation of the applicable allowance.
+
+Once a key and allowance are confirmed, identify an accessible text/tool-capable model supported by both the project and the pinned catalog, then select its exact ID explicitly. Do not silently use OMP's catalog default (`gemini-3.1-pro-preview` in this install), upgrade the package, or substitute another provider. Model catalog presence alone is not account access. After allowance confirmation, an authenticated model-list/access check and one tiny capped request can establish access, followed by the approved local runtime scenarios. Bound time, output tokens, total requests, concurrency and retry count; record usage and stop on authentication, payment, quota or model-access errors. A local request/token cap limits the experiment but is not a provider-enforced monetary cap.
+
+The staged checks must remain distinct: credential entered -> preflight presence -> authenticated model access -> tiny real inference -> native task/queue/cancellation/restart validation. None of the last three stages is verified yet; the earlier synthetic results are unchanged.
