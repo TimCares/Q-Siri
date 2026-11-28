@@ -17,6 +17,7 @@
     "allowanceBasis": "user-confirmed eligible free quota",
     "status": "passed",
     "modelListed": true,
+    "generationAccepted": true,
     "inferenceSucceeded": true,
     "requests": {
       "modelList": 1,
@@ -25,13 +26,37 @@
     "maxOutputTokens": 64,
     "timeoutMs": 30000,
     "runtimeScenariosVerified": false,
-    "reason": "Model listing and one tiny native OMP provider request succeeded",
-    "outputMatchedFixture": true,
+    "stopReason": "stop",
     "usage": {
       "input": 6,
       "output": 1,
       "totalTokens": 7
     },
-    "elapsedMs": 15.19462500000003
-  }
+    "visibleTextReceived": true,
+    "textCharacters": 2,
+    "textBlocks": 1,
+    "thinkingBlocks": 0,
+    "outputMatchedFixture": true,
+    "fixtureStatus": "matched",
+    "fixtureVariant": "exact_OK",
+    "reason": "Model access and exact fixture response succeeded",
+    "elapsedMs": 15.135207999999977
+  },
+  "variants": [
+    {
+      "variant": "OK_with_punctuation",
+      "status": "passed_with_warning",
+      "fixtureStatus": "mismatch"
+    },
+    {
+      "variant": "okay_variant",
+      "status": "passed_with_warning",
+      "fixtureStatus": "mismatch"
+    },
+    {
+      "variant": "different_text",
+      "status": "passed_with_warning",
+      "fixtureStatus": "mismatch"
+    }
+  ]
 }

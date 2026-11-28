@@ -31,5 +31,19 @@ const rejected=await checkGemini({key,allowance:'free',transport:(async()=>{
   return Response.json({error:{code:403,message:key,status:'PERMISSION_DENIED'}},{status:403});
 }) as any});
 assert.equal(rejected.status,'failed');assert.equal(rejectedCalls,2);assert.ok(!JSON.stringify(rejected).includes(key));
-const evidence={kind:'SYNTHETIC_GEMINI_TRANSPORT_FIXTURES_NO_NETWORK_NO_INFERENCE',passed:true,model:modelId,checks:['missing key and allowance gate send nothing','pinned provider parses fixture SSE','one model listing and one capped generation','no tools or response/key leakage','401/402/403/429 stop without retry','unlisted model stops without fallback'],fixtureResult:success};
+const variants=[];
+for(const text of ['OK.','Okay','Unrelated response '+key]) {
+  let count=0;
+  const outcome=await checkGemini({key,allowance:'free',transport:(async()=>{
+    count++;
+    if(count===1)return Response.json({models:[{name:`models/${modelId}`,supportedGenerationMethods:['generateContent']}]});
+    return new Response('data: '+JSON.stringify({candidates:[{content:{role:'model',parts:[{text}]},finishReason:'STOP'}],usageMetadata:{promptTokenCount:6,candidatesTokenCount:2,totalTokenCount:8}})+'\n\n',{headers:{'Content-Type':'text/event-stream'}});
+  }) as any});
+  assert.equal(outcome.status,'passed_with_warning');assert.equal(outcome.inferenceSucceeded,true);
+  assert.equal(outcome.outputMatchedFixture,false);assert.equal(outcome.fixtureStatus,'mismatch');
+  assert.equal(outcome.generationAccepted,true);assert.equal(outcome.stopReason,'stop');
+  assert.equal(count,2);assert.ok(!JSON.stringify(outcome).includes(key));
+  variants.push({variant:outcome.fixtureVariant,status:outcome.status,fixtureStatus:outcome.fixtureStatus});
+}
+const evidence={kind:'SYNTHETIC_GEMINI_TRANSPORT_FIXTURES_NO_NETWORK_NO_INFERENCE',passed:true,model:modelId,checks:['missing key and allowance gate send nothing','pinned provider parses fixture SSE','one model listing and one capped generation','no tools or response/key leakage','401/402/403/429 stop without retry','unlisted model stops without fallback'],fixtureResult:success,variants};
 writeFileSync(evidencePath('gemini-check-synthetic.json'),JSON.stringify(evidence,null,2)+'\n');console.log(JSON.stringify({passed:true,kind:evidence.kind}));
