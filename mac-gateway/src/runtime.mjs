@@ -37,7 +37,7 @@ function publicJob(row) {
 export function createRuntime(ledger, options = {}) {
   const { db, transaction } = ledger;
   const messages = options.messages ?? createMessagesSender({ contact: '' });
-  const sites = options.sites ?? null;
+  const requests = options.requests ?? null;
   const controllers = new Map();
   let accepting = true;
   let frozen = false;
@@ -129,7 +129,7 @@ export function createRuntime(ledger, options = {}) {
     controllers.set(row.id, controller);
     Promise.resolve()
       .then(() => {
-        const spec = parseCommand(row.command, JSON.parse(row.args_json), { messages, sites });
+        const spec = parseCommand(row.command, JSON.parse(row.args_json), { messages, requests });
         return spec.run(spec.args, controller.signal, (text) => reportProgress(row.id, text), { jobId: row.id });
       })
       .then((result) => finish(row.id, 'completed', result, null))
@@ -151,7 +151,7 @@ export function createRuntime(ledger, options = {}) {
     if (typeof body.key !== 'string' || !REQUEST_KEY.test(body.key)) {
       throw httpError(400, 'Request key must be 1-128 characters: letters, numbers, dot, underscore, colon, or hyphen');
     }
-    const spec = parseCommand(body.command, body.args, { messages, sites });
+    const spec = parseCommand(body.command, body.args, { messages, requests });
     const argsJson = JSON.stringify(spec.args);
     const outcome = transaction(() => {
       const existing = db.prepare('SELECT * FROM jobs WHERE request_key = ?').get(body.key);

@@ -194,7 +194,7 @@ Commands:
 - `test.sleep` with `{ "ms": 50-10000, "steps": 1-20 }` reports progress and can be cancelled.
 - `test.fail` records a fixture failure.
 - `messages.send` with `{ "recipient", "text", "confirmed": true }` sends that one text on iMessage when `recipient` is the named test contact. The result `{ "accepted": true, "service": "iMessage", "receivedByOtherPerson": false }` means Messages accepted the request. While the contact is unnamed, the recipient differs, or `confirmed` is not true, the response is `400` and no job is created.
-- `site.build` with `{ "title" }` writes one static site under `jobs/sites/<job-id>/` in the repository that contains this gateway. The result includes `previewPath` only after `index.html` exists in that folder. The page is not published.
+- `open.request` with `{ "text" }` hands those words to pinned oh-my-pi 19.2.1 through Bun 1.4.5. Set `QSIRI_OMP_ROOT` to the existing install. The worker does not install or upgrade it. Files for a proof stay under `jobs/sites/<job-id>/`. The result includes `previewPath` only after `index.html` exists in that folder. The page is not published.
 - Anything else, including other `messages.*` commands, is a `400` and creates no job.
 
 `executionCount` is how many times a worker actually started. Reconnect, restart, and cancel must not increase it for an existing key.

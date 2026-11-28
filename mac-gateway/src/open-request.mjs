@@ -1,4 +1,4 @@
-import { buildSite } from '../../site-worker/run.mjs';
+import { runOpenRequest } from '../../site-worker/run.mjs';
 
 function httpError(statusCode, message) {
   const error = new Error(message);
@@ -15,27 +15,28 @@ function assertArgs(args, allowed) {
   return args;
 }
 
-export function prepareSiteArgs(args) {
-  const body = assertArgs(args, ['title']);
-  if (typeof body.title !== 'string') throw httpError(400, 'title must be 1 to 80 characters');
-  const title = body.title.trim();
-  if (title.length < 1 || title.length > 80 || /[\u0000-\u001f]/.test(title)) {
-    throw httpError(400, 'title must be 1 to 80 characters');
+export function prepareOpenArgs(args) {
+  const body = assertArgs(args, ['text']);
+  if (typeof body.text !== 'string') throw httpError(400, 'text must be 1 to 4000 characters');
+  const text = body.text.trim();
+  if (text.length < 1 || text.length > 4000 || /[\u0000-\u001f]/.test(text)) {
+    throw httpError(400, 'text must be 1 to 4000 characters');
   }
-  return { title };
+  return { text };
 }
 
-export function createSiteBuilder({ repoRoot, build = buildSite } = {}) {
+export function createOpenRequest({ repoRoot, ompRoot, run = runOpenRequest } = {}) {
   if (typeof repoRoot !== 'string' || repoRoot.length === 0) {
-    throw new Error('Site worker requires a repository root');
+    throw new Error('Open requests require a repository root');
   }
   return {
-    prepare: prepareSiteArgs,
+    prepare: prepareOpenArgs,
     run(args, signal, progress, meta) {
-      return build({
+      return run({
         repoRoot,
+        ompRoot,
         jobId: meta?.jobId,
-        title: args.title,
+        text: args.text,
         signal,
         onProgress: progress,
       });

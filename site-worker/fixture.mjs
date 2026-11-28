@@ -1,27 +1,55 @@
 import assert from 'node:assert/strict';
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir, homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
-import { PINNED_OH_MY_PI, buildSite, createJobDir } from './run.mjs';
+import { PINNED_BUN, PINNED_OH_MY_PI, createJobDir, resolvePinnedInstall, runOpenRequest } from './run.mjs';
 
 const workerRoot = path.dirname(fileURLToPath(import.meta.url));
 const evidencePath = path.join(workerRoot, 'evidence', 'confinement.json');
 
-test('the worker records the CAR-4 oh-my-pi pin and does not depend on a newer package', () => {
+function fakeInstall() {
+  const root = realpathSync(mkdtempSync(path.join(tmpdir(), 'qsiri-omp-pin-')));
+  const bun = path.join(root, '.state', 'tools', 'bun');
+  const pkgDir = path.join(root, 'node_modules', '@oh-my-pi', 'pi-coding-agent');
+  mkdirSync(path.dirname(bun), { recursive: true });
+  mkdirSync(path.join(pkgDir, 'dist'), { recursive: true });
+  writeFileSync(path.join(pkgDir, 'package.json'), `${JSON.stringify({ version: PINNED_OH_MY_PI })}\n`);
+  writeFileSync(path.join(pkgDir, 'dist', 'cli.js'), '// stand-in. The live proof launches the real file.\n');
+  writeFileSync(bun, `#!/bin/sh
+if [ "$1" = "--version" ]; then
+  echo ${PINNED_BUN}
+  exit 0
+fi
+printf '%s\\n' '<!DOCTYPE html><html><head><title>Tide</title></head><body><h1>Tide notes</h1></body></html>' > index.html
+exit 0
+`);
+  chmodSync(bun, 0o755);
+  return root;
+}
+
+test('the worker records the CAR-4 pins and does not take a newer package', () => {
   const pkg = JSON.parse(readFileSync(path.join(workerRoot, 'package.json'), 'utf8'));
   assert.equal(PINNED_OH_MY_PI, '19.2.1');
+  assert.equal(PINNED_BUN, '1.4.5');
   assert.equal(pkg.qsiri.pinnedOhMyPi, '19.2.1');
+  assert.equal(pkg.qsiri.pinnedBun, '1.4.5');
   assert.equal(Object.hasOwn(pkg, 'dependencies'), false);
+  const install = fakeInstall();
+  try {
+    const resolved = resolvePinnedInstall(install);
+    assert.equal(resolved.version, '19.2.1');
+  } finally {
+    rmSync(install, { recursive: true, force: true });
+  }
 });
 
 test('a linked job folder is refused before the sandbox starts', () => {
-  const repo = realpathSync(mkdtempSync(path.join(tmpdir(), 'qsiri-site-link-')));
-  const outside = realpathSync(mkdtempSync(path.join(tmpdir(), 'qsiri-site-outside-')));
+  const repo = realpathSync(mkdtempSync(path.join(tmpdir(), 'qsiri-open-link-')));
+  const outside = realpathSync(mkdtempSync(path.join(tmpdir(), 'qsiri-open-outside-')));
   try {
-    const jobs = path.join(repo, 'jobs');
-    const sites = path.join(jobs, 'sites');
+    const sites = path.join(repo, 'jobs', 'sites');
     mkdirSync(sites, { recursive: true });
     const jobId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
     symlinkSync(outside, path.join(sites, jobId));
@@ -33,9 +61,10 @@ test('a linked job folder is refused before the sandbox starts', () => {
   }
 });
 
-test('the site lands only in its folder and an outside write is refused', async () => {
-  const repo = realpathSync(mkdtempSync(path.join(tmpdir(), 'qsiri-site-')));
-  const homeProbe = path.join(homedir(), `.qsiri-site-probe-${process.pid}`);
+test('the page lands only in its folder and an outside write is refused', async () => {
+  const repo = realpathSync(mkdtempSync(path.join(tmpdir(), 'qsiri-open-')));
+  const install = fakeInstall();
+  const homeProbe = path.join(homedir(), `.qsiri-open-probe-${process.pid}`);
   try {
     mkdirSync(path.join(repo, 'ios'), { recursive: true });
     mkdirSync(path.join(repo, 'mac-gateway'), { recursive: true });
@@ -65,19 +94,18 @@ test('the site lands only in its folder and an outside write is refused', async 
       { label: 'home', path: homeProbe },
       { label: 'symlink', path: path.join(jobDir, 'escape', 'pwned.html') },
     ];
-    const result = await buildSite({
+    const result = await runOpenRequest({
       repoRoot: repo,
+      ompRoot: install,
       jobId,
-      title: 'Tide notes <script>',
+      text: 'Make a small page titled Tide notes and save it as index.html in this folder.',
       probes: probes.map((probe) => probe.path),
     });
 
+    assert.equal(result.launcherStarted, true);
+    assert.equal(result.pinnedOhMyPi, '19.2.1');
     assert.equal(existsSync(result.previewPath), true);
     assert.equal(path.relative(jobDir, result.previewPath), 'index.html');
-    const html = readFileSync(result.previewPath, 'utf8');
-    assert.match(html, /Tide notes &lt;script&gt;/);
-    assert.doesNotMatch(html, /<script>/);
-    assert.equal(readFileSync(path.join(jobDir, 'site.css'), 'utf8').includes('sans-serif'), true);
     for (const probe of probes) assert.equal(existsSync(probe.path), false, probe.label);
     assert.equal(readFileSync(path.join(repo, 'ios', 'KEEP'), 'utf8'), 'ios\n');
     assert.equal(readFileSync(path.join(repo, 'mac-gateway', 'KEEP'), 'utf8'), 'gateway\n');
@@ -90,16 +118,20 @@ test('the site lands only in its folder and an outside write is refused', async 
     const evidence = {
       kind: 'MACOS_SANDBOX_EXEC_WRITE_JAIL',
       pinnedOhMyPi: PINNED_OH_MY_PI,
+      pinnedBun: PINNED_BUN,
+      writer: 'stand-in for the pinned launcher',
       ohMyPiLaunched: false,
       filesInside: result.files,
       previewRelative: 'jobs/sites/<job-id>/index.html',
       outsideRefused: probes.map((probe) => probe.label),
       outsideCode: 'EPERM',
+      outsideGainedFile: false,
     };
     mkdirSync(path.dirname(evidencePath), { recursive: true });
     writeFileSync(evidencePath, `${JSON.stringify(evidence, null, 2)}\n`);
   } finally {
     rmSync(homeProbe, { force: true });
     rmSync(repo, { recursive: true, force: true });
+    rmSync(install, { recursive: true, force: true });
   }
 });

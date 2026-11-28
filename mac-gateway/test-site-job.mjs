@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -7,8 +7,8 @@ import test from 'node:test';
 import { openLedger, resolveStateDir } from './src/ledger.mjs';
 import { createRuntime } from './src/runtime.mjs';
 import { createMessagesSender } from './src/messages.mjs';
-import { createSiteBuilder, prepareSiteArgs } from './src/site-job.mjs';
-import { buildSite } from '../site-worker/run.mjs';
+import { createOpenRequest, prepareOpenArgs } from './src/open-request.mjs';
+import { createJobDir } from '../site-worker/run.mjs';
 
 const gatewayRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)));
 
@@ -16,14 +16,14 @@ function delay(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function withRuntime(sites, run) {
+function withRuntime(requests, run) {
   mkdirSync(path.join(gatewayRoot, '.state'), { recursive: true });
-  const parent = mkdtempSync(path.join(gatewayRoot, '.state', 'site-job-'));
+  const parent = mkdtempSync(path.join(gatewayRoot, '.state', 'open-job-'));
   const stateDir = resolveStateDir(gatewayRoot, parent);
   const ledger = openLedger(stateDir);
   const runtime = createRuntime(ledger, {
     messages: createMessagesSender({ contact: '' }),
-    sites,
+    requests,
   });
   return Promise.resolve(run(runtime)).finally(() => {
     runtime.freeze();
@@ -41,17 +41,17 @@ async function until(runtime, id) {
   throw new Error(`job ${id} did not settle`);
 }
 
-test('a site job is stored before it runs, runs once, and does not block a ping', async () => {
+test('an open request is stored before it runs, runs once, and does not block a ping', async () => {
   let release;
   const gate = new Promise((resolve) => { release = resolve; });
   let calls = 0;
   let observed = null;
-  const sites = {
-    prepare: prepareSiteArgs,
+  const requests = {
+    prepare: prepareOpenArgs,
     async run(args, signal, progress, meta) {
       calls += 1;
       observed = meta.jobId;
-      progress('writing');
+      progress('started');
       await gate;
       if (signal.aborted) {
         const error = new Error('aborted');
@@ -61,11 +61,11 @@ test('a site job is stored before it runs, runs once, and does not block a ping'
       return { previewPath: null };
     },
   };
-  await withRuntime(sites, async (runtime) => {
+  await withRuntime(requests, async (runtime) => {
     const created = runtime.submit({
-      key: 'site-1',
-      command: 'site.build',
-      args: { title: '  Harbor notes  ' },
+      key: 'open-1',
+      command: 'open.request',
+      args: { text: '  Make a small page  ' },
     });
     assert.equal(created.created, true);
     assert.equal(created.job.result, null);
@@ -74,7 +74,7 @@ test('a site job is stored before it runs, runs once, and does not block a ping'
     assert.equal(observed, created.job.id);
     assert.equal(runtime.getJob(created.job.id).result, null);
 
-    const ping = runtime.submit({ key: 'ping-while-site', command: 'test.ping', args: {} });
+    const ping = runtime.submit({ key: 'ping-while-open', command: 'test.ping', args: {} });
     const pingJob = await until(runtime, ping.job.id);
     assert.equal(pingJob.status, 'completed');
     assert.equal(pingJob.result.pong, true);
@@ -88,9 +88,9 @@ test('a site job is stored before it runs, runs once, and does not block a ping'
     assert.equal(calls, 1);
 
     const replay = runtime.submit({
-      key: 'site-1',
-      command: 'site.build',
-      args: { title: 'Harbor notes' },
+      key: 'open-1',
+      command: 'open.request',
+      args: { text: 'Make a small page' },
     });
     assert.equal(replay.created, false);
     assert.equal(replay.job.id, created.job.id);
@@ -99,15 +99,23 @@ test('a site job is stored before it runs, runs once, and does not block a ping'
   });
 });
 
-test('the preview path is reported only after the files exist in that job folder', async () => {
-  const repo = realpathSync(mkdtempSync(path.join(tmpdir(), 'qsiri-site-job-')));
+test('the preview path is reported only after the file exists in that job folder', async () => {
+  const repo = realpathSync(mkdtempSync(path.join(tmpdir(), 'qsiri-open-job-')));
   try {
-    const sites = createSiteBuilder({ repoRoot: repo, build: buildSite });
-    await withRuntime(sites, async (runtime) => {
+    const requests = createOpenRequest({
+      repoRoot: repo,
+      run({ repoRoot, jobId, text }) {
+        const { jobDir } = createJobDir(repoRoot, jobId);
+        const indexPath = path.join(jobDir, 'index.html');
+        writeFileSync(indexPath, `<!DOCTYPE html><title>${text}</title>\n`);
+        return { previewPath: realpathSync(indexPath) };
+      },
+    });
+    await withRuntime(requests, async (runtime) => {
       const created = runtime.submit({
-        key: 'site-real-1',
-        command: 'site.build',
-        args: { title: 'Kelp' },
+        key: 'open-real-1',
+        command: 'open.request',
+        args: { text: 'Make a small page titled Kelp' },
       });
       assert.equal(created.job.result, null);
       const done = await until(runtime, created.job.id);
@@ -127,18 +135,18 @@ test('the preview path is reported only after the files exist in that job folder
   }
 });
 
-test('a missing title is refused before a job row exists', async () => {
-  const sites = {
-    prepare: prepareSiteArgs,
+test('missing words are refused before a job row exists', async () => {
+  const requests = {
+    prepare: prepareOpenArgs,
     async run() {
       throw new Error('worker started');
     },
   };
-  await withRuntime(sites, async (runtime) => {
+  await withRuntime(requests, async (runtime) => {
     assert.throws(
-      () => runtime.submit({ key: 'site-empty', command: 'site.build', args: {} }),
-      /title/,
+      () => runtime.submit({ key: 'open-empty', command: 'open.request', args: {} }),
+      /text/,
     );
-    assert.equal(runtime.getJobByKey('site-empty'), null);
+    assert.equal(runtime.getJobByKey('open-empty'), null);
   });
 });

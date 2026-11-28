@@ -19,9 +19,9 @@ enum SendIMessage {
     }
 }
 
-enum BuildSite {
-    static let functionName = "build_site"
-    static let command = "site.build"
+enum OpenRequest {
+    static let functionName = "open_request"
+    static let command = "open.request"
 
     static func requestKey(callID: String) -> String {
         MacPing.requestKey(callID: callID)
@@ -185,15 +185,15 @@ final class GatewayEndpoint {
         return try await poll(job)
     }
 
-    /// Submits one static site build. The same request key always returns the original job.
-    func runBuild(requestKey: String, title: String) async throws -> GatewayJob {
+    /// Submits one open-ended request. The same request key always returns the original job.
+    func runOpen(requestKey: String, text: String) async throws -> GatewayJob {
         let job: GatewayJob
         do {
-            job = try await submitBuild(requestKey: requestKey, title: title)
+            job = try await submitOpen(requestKey: requestKey, text: text)
         } catch GatewayError.unreachable {
-            job = try await submitBuild(requestKey: requestKey, title: title)
+            job = try await submitOpen(requestKey: requestKey, text: text)
         }
-        return try await poll(job)
+        return try await poll(job, seconds: 180)
     }
 
     /// Submits test.ping. The same request key always returns the original job.
@@ -227,14 +227,14 @@ final class GatewayEndpoint {
         return job
     }
 
-    private func submitBuild(requestKey: String, title: String) async throws -> GatewayJob {
+    private func submitOpen(requestKey: String, text: String) async throws -> GatewayJob {
         let (status, payload) = try await send(
             method: "POST",
             path: "/v1/commands",
             body: [
                 "key": requestKey,
-                "command": BuildSite.command,
-                "args": ["title": title],
+                "command": OpenRequest.command,
+                "args": ["text": text],
             ]
         )
         guard status == 200 || status == 201, let job = GatewayJob.parse(envelope: payload) else {
@@ -255,9 +255,9 @@ final class GatewayEndpoint {
         return job
     }
 
-    private func poll(_ initial: GatewayJob) async throws -> GatewayJob {
+    private func poll(_ initial: GatewayJob, seconds: Int = 30) async throws -> GatewayJob {
         var job = initial
-        let deadline = ContinuousClock.now.advanced(by: .seconds(30))
+        let deadline = ContinuousClock.now.advanced(by: .seconds(seconds))
         while !job.isTerminal, ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(200))
             do {

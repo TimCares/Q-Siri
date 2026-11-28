@@ -1,10 +1,11 @@
 {
   "kind": "MACOS_SANDBOX_EXEC_WRITE_JAIL",
   "pinnedOhMyPi": "19.2.1",
+  "pinnedBun": "1.4.5",
+  "writer": "stand-in for the pinned launcher",
   "ohMyPiLaunched": false,
   "filesInside": [
-    "index.html",
-    "site.css"
+    "index.html"
   ],
   "previewRelative": "jobs/sites/<job-id>/index.html",
   "outsideRefused": [
@@ -16,5 +17,6 @@
     "home",
     "symlink"
   ],
-  "outsideCode": "EPERM"
+  "outsideCode": "EPERM",
+  "outsideGainedFile": false
 }
