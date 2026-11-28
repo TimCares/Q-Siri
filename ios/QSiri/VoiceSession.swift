@@ -83,7 +83,7 @@ final class VoiceSession: ObservableObject {
     private func connect(credential: String, id: UUID) {
         status = "Connecting"
         log("Session start model=\(model) iOS=\(UIDevice.current.systemVersion)")
-        let url = URL(string: "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent")!
+        let url = URL(string: "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContentConstrained")!
         var request = URLRequest(url: url)
         request.setValue("Token \(credential)", forHTTPHeaderField: "Authorization")
         let config = URLSessionConfiguration.ephemeral

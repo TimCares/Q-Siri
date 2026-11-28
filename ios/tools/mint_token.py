@@ -11,7 +11,9 @@ import ssl
 import urllib.error
 import urllib.request
 
-ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/auth_tokens"
+# Ephemeral-token wire format follows googleapis/python-genai tokens.py and live.py.
+# SDK liveConnectConstraints is not a REST field; it maps to bidiGenerateContentSetup.
+ENDPOINT = "https://generativelanguage.googleapis.com/v1alpha/auth_tokens"
 
 
 def token_request(key, model, now=None):
@@ -21,7 +23,9 @@ def token_request(key, model, now=None):
     iso = lambda value: value.isoformat().replace("+00:00", "Z")
     body = {"uses": 1, "expireTime": iso(now + dt.timedelta(minutes=10)),
             "newSessionExpireTime": iso(now + dt.timedelta(seconds=60)),
-            "liveConnectConstraints": {"model": "models/" + model}}
+            "bidiGenerateContentSetup": {"model": "models/" + model,
+                                         "generationConfig": {"responseModalities": ["AUDIO"]}},
+            "fieldMask": "model,generationConfig.responseModalities"}
     return urllib.request.Request(ENDPOINT, data=json.dumps(body).encode(),
                                   headers={"x-goog-api-key": key, "Content-Type": "application/json"},
                                   method="POST")

@@ -33,7 +33,7 @@ The current agent sandbox prevents Xcode loading CoreSimulator and prevents dire
 
 - [Gemini 3.8 Live model](https://aistudio.google.com/docs/models/gemini-3.8-live): current documented Live model; actual project availability remains to be verified.
 - [Live audio formats](https://aistudio.google.com/docs/live-api) and [WebSocket protocol](https://aistudio.google.com/api-reference/live/bidi-generate-content).
-- [Ephemeral tokens](https://aistudio.google.com/docs/live-api/ephemeral-tokens): v1beta, token Authorization scheme, single-use lifetime.
+- [Ephemeral tokens](https://aistudio.google.com/docs/live-api/ephemeral-tokens): token Authorization scheme, single-use lifetime.
 - Apple [voice processing](https://developer.apple.com/documentation/avfaudio/avaudioionode/setvoiceprocessingenabled(_:)) and [Bluetooth HFP routing](https://developer.apple.com/documentation/avfaudio/avaudiosession/categoryoptions-swift.struct/allowbluetoothhfp).
 
 Use [the device test protocol](docs/device-tests.md) for the required evidence. Until those checks pass, the recommendation is **no-go for Mac integration**.
@@ -50,3 +50,9 @@ Rerun the current `python3 ios/tools/mint_token.py` from the repo root if the ol
 - Clipboard failure: Google created a token but it was not copied; use a local signed-in macOS terminal and mint a fresh one.
 
 A listed AI Studio key or Tier 1 project does not alone verify token creation or a Live session. Share only the fixed helper diagnostic, never keys or tokens.
+
+### Ephemeral-token wire compatibility fix
+
+The SDK-facing `liveConnectConstraints` name must be converted to the REST field `bidiGenerateContentSetup`. The helper now sends the model/audio constraints there with an explicit field mask. The initial helper used the SDK name directly, a request-schema defect that can cause HTTP 400. Actual retry success is still required.
+
+The ephemeral flow now follows Google's current SDK implementation: `v1alpha/auth_tokens` and `v1alpha.GenerativeService.BidiGenerateContentConstrained`, with `Authorization: Token …`. The high-level guide currently describes v1beta, but the SDK explicitly selects the constrained method and warns that ephemeral support is v1alpha only. Sources: [token conversion](https://github.com/googleapis/python-genai/blob/main/google/genai/_tokens_converters.py), [token setup flattening](https://github.com/googleapis/python-genai/blob/main/google/genai/tokens.py), [Live connection](https://github.com/googleapis/python-genai/blob/main/google/genai/live.py). Rebuild the iOS app before using tokens from this corrected helper. No credential or billing change is required for this code correction.
