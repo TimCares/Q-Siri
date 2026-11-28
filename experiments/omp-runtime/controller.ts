@@ -1,3 +1,4 @@
+import { stateDirectory } from './paths.mjs';
 /** Experimental single-owner durable queue; only safe local fixtures are admitted. */
 import { Database } from 'bun:sqlite';
 import { mkdirSync } from 'node:fs';
@@ -6,7 +7,7 @@ import { createHash } from 'node:crypto';
 import { createInterface } from 'node:readline';
 import { AsyncJobManager } from '@oh-my-pi/pi-coding-agent/async/job-manager';
 
-const dir = process.argv[2] ?? '.state';
+const dir = stateDirectory(process.argv[2]);
 const limit = Number(process.env.CAR4_CONCURRENCY ?? 2);
 const maxQueued = Number(process.env.CAR4_MAX_QUEUED ?? 4);
 if (!Number.isSafeInteger(limit) || limit < 1 || !Number.isSafeInteger(maxQueued) || maxQueued < 1) throw Error('Invalid limits');

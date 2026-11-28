@@ -1,3 +1,4 @@
+import { stateDirectory, evidencePath } from './paths.mjs';
 /** Native SDK + actual TaskTool/subagent, SCRIPTED MOCK provider; no model inference. */
 import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync } from 'node:fs';
@@ -9,7 +10,7 @@ import { ModelRegistry } from '@oh-my-pi/pi-coding-agent/config/model-registry';
 import { Settings } from '@oh-my-pi/pi-coding-agent/config/settings';
 import { AgentRegistry } from '@oh-my-pi/pi-coding-agent/registry/agent-registry';
 import { SessionManager } from '@oh-my-pi/pi-coding-agent/session/session-manager';
-const root=resolve('.state/sdk-probe'); mkdirSync(root,{recursive:true});
+const root=stateDirectory('.state/sdk-probe'); mkdirSync(root,{recursive:true});
 const auth=await AuthStorage.create(':memory:'); auth.keys.setRuntime('mock','fixture-not-a-credential');
 registerMockApi('car4-native-sdk-fixture');
 let launched=false;
@@ -41,5 +42,5 @@ try {
   const jobs=session.asyncJobManager.getAllJobs();
   assert.ok(jobs.some((j:any)=>j.resultText?.includes('SYNTHETIC_CHILD_RESULT')),'Native result must reach manager');
   const evidence={kind:'SYNTHETIC_NATIVE_SDK_TASK_WITH_SCRIPTED_MOCK_PROVIDER_NO_INFERENCE',pendingAtYield,quickMs,isRunActive:session.isRunActive,frames,jobs:jobs.map((j:any)=>({id:j.id,type:j.type,status:j.status,resultText:j.resultText,errorText:j.errorText})),sessionFilePersisted:Boolean(session.sessionFile)};
-  writeFileSync('evidence/sdk-synthetic.json',JSON.stringify(evidence,null,2)+'\n');console.log(JSON.stringify({passed:true,pendingAtYield,quickMs}));
+  writeFileSync(evidencePath('sdk-synthetic.json'),JSON.stringify(evidence,null,2)+'\n');console.log(JSON.stringify({passed:true,pendingAtYield,quickMs}));
 } finally {clearTimeout(deadline);if(session)await session.dispose();auth.close();}

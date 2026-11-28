@@ -1,3 +1,4 @@
+import './paths.mjs';
 // Synthetic integration: actual OMP AsyncJobManager, safe local job bodies, no model.
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';

@@ -1,0 +1,13 @@
+{
+  "kind": "SYNTHETIC_LAYOUT_CONFINEMENT_NO_MODEL",
+  "caller": "parent of experiments/omp-runtime",
+  "checks": [
+    "preflight launcher from parent cwd",
+    "native SDK launcher from parent cwd",
+    "default controller database anchored to experiment",
+    "relative traversal, absolute external path and symlink escape rejected",
+    "caller-independent frozen install launcher",
+    "caller directory unchanged"
+  ],
+  "passed": true
+}

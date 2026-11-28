@@ -4,17 +4,20 @@ Status: local synthetic checks pass. Real model-backed checks remain unavailable
 
 ## Reproduce
 
-Use Bun **1.4.5** (upstream requires >=1.4.4) and Node **26.13.1**, on macOS arm64 for the recorded run. From this directory:
+Use Bun **1.4.5** (upstream requires >=1.4.4) and Node **26.13.1**, on macOS arm64 for the recorded run. Use the Node launcher below from any caller directory; replace the absolute path with this experiment directory in your CAR-4 checkout. If Bun is not on PATH, set BUN_BIN to its absolute executable path.
 
 ```sh
-bun install --frozen-lockfile
-mkdir -p .state
-PI_CODING_AGENT_DIR="$PWD/.state/agent" TMPDIR="$PWD/.state" bun preflight.ts
-BUN_BIN="$(command -v bun)" node check.mjs
-PI_CODING_AGENT_DIR="$PWD/.state/agent" TMPDIR="$PWD/.state" bun sdk-probe.ts
+node /absolute/path/to/experiments/omp-runtime/run.mjs install
+node /absolute/path/to/experiments/omp-runtime/run.mjs preflight
+node /absolute/path/to/experiments/omp-runtime/run.mjs check
+node /absolute/path/to/experiments/omp-runtime/run.mjs sdk
+node /absolute/path/to/experiments/omp-runtime/run.mjs layout
+node /absolute/path/to/experiments/omp-runtime/run.mjs controller
 ```
 
-`check.mjs` creates and removes its own state directory; `sdk-probe.ts` leaves native session files under `.state/sdk-probe/sessions`. Evidence snapshots are overwritten by each successful run. `OPENSSL_CONF=/dev/null` was also necessary for Node and Git in the Paperclip sandbox because the system OpenSSL config is unreadable. Bun was installed only in workspace scratch storage, with no global settings changed.
+The launcher uses the experiment as the child cwd and sets its cache/temp/profile locations **before Bun starts**. Use it for installation as well as execution: direct Bun startup may create interpreter caches before application code can redirect them. All application paths are also anchored to the script directory rather than the caller cwd. Dependencies live in this directory's ignored node_modules; generated profiles, sessions, SQLite databases, install caches and runtime temp files live in ignored .state. Evidence snapshots stay in evidence. The optional controller state-directory argument must resolve under this experiment's .state, including through existing symlinks; traversal, external absolute paths and escaping symlinks are rejected.
+
+check.mjs creates and removes its own state directory; sdk-probe.ts leaves native session files under .state/sdk-probe/sessions. Evidence snapshots are overwritten by successful checks. OPENSSL_CONF=/dev/null was necessary for Node and Git in the Paperclip sandbox because the system OpenSSL config is unreadable. Bun was installed only in workspace scratch storage and moved under .state/tools; no global settings changed.
 
 ## Pin and source evidence
 
@@ -78,3 +81,11 @@ The proof exposes these as JSON lines, not HTTP or voice integration. Example: `
 No real provider inference, real model tool choice, live RPC cancellation, worker-thread execution, native cold revival after process loss, or external-effect recovery was verified. Paperclip connection discovery reports OpenAI usable by this agent, but the subprocess environment has no provider credentials or OMP auth-broker binding. No hidden provider files were read or copied, no keys requested in comments, and no account/quota settings changed. This is an integration/access gap, not evidence that Tim lacks a subscription.
 
 Before phone integration, provide a supported binding of existing authorized model access into the isolated OMP profile (documented OMP login/broker or approved environment injection), then rerun the same responsiveness/queue/cancellation/failure/restart scenarios with real inference and native RPC subscriptions. Keep this task independent of CAR-3. Recommend OMP native sessions/tasks for execution plus the small application ledger/admission boundary; defer production scheduling and side-effect replay until explicitly designed.
+
+## Directory isolation verification (CAR-1 follow-up)
+
+The initial published commit a1f5d92 was inspected directly through GitHub: all 11 changed paths were under experiments/omp-runtime, with no root configuration or iOS changes. GitHub's all-state PR query for TimCares:car-4/runtime-experiment returned no PR; no PR was created or merged. The final follow-up remains on that same branch.
+
+Cross-directory testing found cwd-relative state/evidence paths and a scratch dependency symlink in the local setup. Those were fixed with paths.mjs and the caller-independent run.mjs launcher; dependencies and prior scratch database/cache state were moved into the experiment. layout-check.mjs runs preflight, native SDK, default controller and frozen install from the experiment's parent with inherited cache/profile/temp variables deliberately pointing outside. It verifies the parent listing is unchanged, the default database is under .state, dependencies are local, and escaping state paths are rejected. evidence/layout.json records the passing regression. This is a functional confinement check for the supplied commands, not a replacement for filesystem sandboxing or protection against concurrent malicious symlink changes.
+
+The separate real-provider access blocker is unchanged. All rerun results remain synthetic.

@@ -1,44 +1,44 @@
 {
   "kind": "SYNTHETIC_NATIVE_SDK_TASK_WITH_SCRIPTED_MOCK_PROVIDER_NO_INFERENCE",
   "pendingAtYield": 1,
-  "quickMs": 10.452375000000075,
+  "quickMs": 12.050584000000072,
   "isRunActive": false,
   "frames": [
     {
       "type": "agent_start",
-      "at": 1795865857006
+      "at": 1795867486343
     },
     {
       "type": "tool_execution_start",
       "toolName": "task",
-      "at": 1795865857037
+      "at": 1795867486369
     },
     {
       "type": "tool_execution_end",
       "toolName": "task",
-      "at": 1795865857051
+      "at": 1795867486376
     },
     {
       "type": "agent_pause",
       "yielded": true,
-      "at": 1795865857068
+      "at": 1795867486398
     },
     {
       "type": "agent_start",
-      "at": 1795865857069
+      "at": 1795867486399
     },
     {
       "type": "agent_pause",
       "yielded": true,
-      "at": 1795865857079
+      "at": 1795867486410
     },
     {
       "type": "agent_start",
-      "at": 1795865858694
+      "at": 1795867487987
     },
     {
       "type": "agent_end",
-      "at": 1795865858712
+      "at": 1795867488011
     }
   ],
   "jobs": [
