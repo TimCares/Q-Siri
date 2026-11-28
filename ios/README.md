@@ -1,6 +1,6 @@
 # Q-Siri native voice prototype
 
-All app code lives in this subdirectory. Native SwiftUI, iOS 17+, no package dependencies. This is a reviewable implementation candidate, **not yet compiled or proved on hardware**. No Mac execution or tools are implemented.
+All app code lives in this subdirectory. Native SwiftUI, iOS 17+, no package dependencies. This is a reviewable implementation candidate, **built successfully by Tim; voice behavior is not yet proved on hardware**. No Mac execution or tools are implemented.
 
 ## Install on Tim’s iPhone
 

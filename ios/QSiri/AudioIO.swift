@@ -90,7 +90,7 @@ final class AudioIO {
         }
         queuedSeconds += duration
         let generation = playbackGeneration
-        player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { _ in
+        player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [weak self] _ in
             let onset = ProcessInfo.processInfo.systemUptime - duration
             Task { @MainActor [weak self] in
                 guard let self, self.playbackGeneration == generation else { return }
