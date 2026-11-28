@@ -15,10 +15,12 @@ struct QSiriApp: App {
                     SecureField("Single-use ephemeral token", text: $session.token)
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
                         .disabled(session.active)
+                    Text("First run python3 ios/tools/mint_token.py on your Mac. Enter the API key at its hidden prompt, then paste the copied session token here.")
+                        .font(.caption)
                     Button(session.active ? "Stop" : "Start") {
                         if session.active { session.stop("Stopped by user") }
                         else { session.start() }
-                    }.disabled(!session.active && session.token.isEmpty)
+                    }
                 }
                 Section("Diagnostics — no conversation content") {
                     Text("Latency is an estimate from local speech detection to device playback; it is not an acoustic measurement.")

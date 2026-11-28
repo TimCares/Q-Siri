@@ -57,9 +57,14 @@ final class VoiceSession: ObservableObject {
     func start() {
         guard !active else { return }
         // Permanent API keys are intentionally unsupported in the client.
-        guard token.hasPrefix("auth_tokens/"), !model.isEmpty else {
-            status = "Enter an ephemeral auth_tokens/ token and Live model"; return
+        token = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard token.hasPrefix("auth_tokens/") else {
+            token = ""
+            status = "Session token needed. Run the Mac helper, then paste its copied token here."
+            log("Start blocked: missing or invalid session token; no connection attempted")
+            return
         }
+        guard !model.isEmpty else { status = "Enter a Live model"; return }
         let credential = token
         token = ""
         active = true
