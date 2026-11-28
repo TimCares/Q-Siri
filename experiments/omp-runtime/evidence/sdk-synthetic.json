@@ -1,0 +1,53 @@
+{
+  "kind": "SYNTHETIC_NATIVE_SDK_TASK_WITH_SCRIPTED_MOCK_PROVIDER_NO_INFERENCE",
+  "pendingAtYield": 1,
+  "quickMs": 10.452375000000075,
+  "isRunActive": false,
+  "frames": [
+    {
+      "type": "agent_start",
+      "at": 1795865857006
+    },
+    {
+      "type": "tool_execution_start",
+      "toolName": "task",
+      "at": 1795865857037
+    },
+    {
+      "type": "tool_execution_end",
+      "toolName": "task",
+      "at": 1795865857051
+    },
+    {
+      "type": "agent_pause",
+      "yielded": true,
+      "at": 1795865857068
+    },
+    {
+      "type": "agent_start",
+      "at": 1795865857069
+    },
+    {
+      "type": "agent_pause",
+      "yielded": true,
+      "at": 1795865857079
+    },
+    {
+      "type": "agent_start",
+      "at": 1795865858694
+    },
+    {
+      "type": "agent_end",
+      "at": 1795865858712
+    }
+  ],
+  "jobs": [
+    {
+      "id": "Car4FixtureWorker",
+      "type": "task",
+      "status": "completed",
+      "resultText": "<task-result id=\"Car4FixtureWorker\" agent=\"task\" status=\"completed\" duration=\"1.6s\">\n\n<output>\n\"SYNTHETIC_CHILD_RESULT\"\n</output>\n</task-result>\n\nCar4FixtureWorker is now idle — message it via `write agent://Car4FixtureWorker` to follow up; transcript at history://Car4FixtureWorker"
+    }
+  ],
+  "sessionFilePersisted": true
+}

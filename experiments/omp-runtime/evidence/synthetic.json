@@ -1,0 +1,1123 @@
+{
+  "kind": "SYNTHETIC_NATIVE_MANAGER_INTEGRATION_NO_MODEL",
+  "platform": "darwin",
+  "arch": "arm64",
+  "node": "v26.13.1",
+  "quickMs": 0.22541599999999562,
+  "maxRunning": 2,
+  "limit": 2,
+  "maxQueued": 4,
+  "passed": [
+    "responsive quick request during two jobs",
+    "bounded queue rejects overflow",
+    "duplicate request key and conflict",
+    "safe spec validation",
+    "FIFO admission",
+    "progress and hash result artifacts",
+    "targeted running and queued cancellation; unrelated job completes",
+    "worker failure releases slot",
+    "second controller refused",
+    "SIGKILL restart preserves results/events and marks running plus queued interrupted",
+    "no replay; explicit new request succeeds"
+  ],
+  "jobs": [
+    {
+      "id": "83843991-8fd3-4c20-80d4-23a4a8d8e386",
+      "request_key": "long-a",
+      "spec": "{\"steps\":100,\"delayMs\":20,\"fail\":false}",
+      "status": "cancelled",
+      "progress": "1/100",
+      "result": null,
+      "error": null
+    },
+    {
+      "id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "request_key": "long-b",
+      "spec": "{\"steps\":100,\"delayMs\":20,\"fail\":false}",
+      "status": "completed",
+      "progress": "100/100",
+      "result": "{\"fixture\":true,\"sha256\":\"9e20b8f52ae99ee7c7726e228c028605bcd8a4afc9c5de330235f3e80891d852\",\"records\":100000}",
+      "error": null
+    },
+    {
+      "id": "f5207e18-f6bf-4c53-a59d-81ab466c607f",
+      "request_key": "failure",
+      "spec": "{\"steps\":2,\"delayMs\":10,\"fail\":true}",
+      "status": "failed",
+      "progress": "2/2",
+      "result": null,
+      "error": "Deliberate fixture failure"
+    },
+    {
+      "id": "2a07f363-da43-4906-8406-ef5b44314a77",
+      "request_key": "queued-cancel",
+      "spec": "{\"steps\":3,\"delayMs\":10,\"fail\":false}",
+      "status": "cancelled",
+      "progress": null,
+      "result": null,
+      "error": null
+    },
+    {
+      "id": "d7099015-193f-4b77-bab7-3ed6f25157ae",
+      "request_key": "result",
+      "spec": "{\"steps\":3,\"delayMs\":10,\"fail\":false}",
+      "status": "completed",
+      "progress": "3/3",
+      "result": "{\"fixture\":true,\"sha256\":\"68d97e043cbca1ded116db1a200b56ad499ee305a9223df07700014371fe1358\",\"records\":3000}",
+      "error": null
+    },
+    {
+      "id": "7c34f837-80d7-4b78-ab5e-94479b3a540b",
+      "request_key": "extra",
+      "spec": "{\"steps\":3,\"delayMs\":10,\"fail\":false}",
+      "status": "completed",
+      "progress": "3/3",
+      "result": "{\"fixture\":true,\"sha256\":\"68d97e043cbca1ded116db1a200b56ad499ee305a9223df07700014371fe1358\",\"records\":3000}",
+      "error": null
+    }
+  ],
+  "recovered": [
+    {
+      "id": "83843991-8fd3-4c20-80d4-23a4a8d8e386",
+      "request_key": "long-a",
+      "spec": "{\"steps\":100,\"delayMs\":20,\"fail\":false}",
+      "status": "cancelled",
+      "progress": "1/100",
+      "result": null,
+      "error": null
+    },
+    {
+      "id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "request_key": "long-b",
+      "spec": "{\"steps\":100,\"delayMs\":20,\"fail\":false}",
+      "status": "completed",
+      "progress": "100/100",
+      "result": "{\"fixture\":true,\"sha256\":\"9e20b8f52ae99ee7c7726e228c028605bcd8a4afc9c5de330235f3e80891d852\",\"records\":100000}",
+      "error": null
+    },
+    {
+      "id": "f5207e18-f6bf-4c53-a59d-81ab466c607f",
+      "request_key": "failure",
+      "spec": "{\"steps\":2,\"delayMs\":10,\"fail\":true}",
+      "status": "failed",
+      "progress": "2/2",
+      "result": null,
+      "error": "Deliberate fixture failure"
+    },
+    {
+      "id": "2a07f363-da43-4906-8406-ef5b44314a77",
+      "request_key": "queued-cancel",
+      "spec": "{\"steps\":3,\"delayMs\":10,\"fail\":false}",
+      "status": "cancelled",
+      "progress": null,
+      "result": null,
+      "error": null
+    },
+    {
+      "id": "d7099015-193f-4b77-bab7-3ed6f25157ae",
+      "request_key": "result",
+      "spec": "{\"steps\":3,\"delayMs\":10,\"fail\":false}",
+      "status": "completed",
+      "progress": "3/3",
+      "result": "{\"fixture\":true,\"sha256\":\"68d97e043cbca1ded116db1a200b56ad499ee305a9223df07700014371fe1358\",\"records\":3000}",
+      "error": null
+    },
+    {
+      "id": "7c34f837-80d7-4b78-ab5e-94479b3a540b",
+      "request_key": "extra",
+      "spec": "{\"steps\":3,\"delayMs\":10,\"fail\":false}",
+      "status": "completed",
+      "progress": "3/3",
+      "result": "{\"fixture\":true,\"sha256\":\"68d97e043cbca1ded116db1a200b56ad499ee305a9223df07700014371fe1358\",\"records\":3000}",
+      "error": null
+    },
+    {
+      "id": "278f5e9e-36d3-43bd-9893-0cb38db3dca7",
+      "request_key": "crash-a",
+      "spec": "{\"steps\":100,\"delayMs\":20,\"fail\":false}",
+      "status": "interrupted",
+      "progress": "1/100",
+      "result": null,
+      "error": "Controller lost; no work replayed"
+    },
+    {
+      "id": "d0daacb4-e17f-4a2d-b5dc-e4c6591738af",
+      "request_key": "crash-b",
+      "spec": "{\"steps\":100,\"delayMs\":20,\"fail\":false}",
+      "status": "interrupted",
+      "progress": "1/100",
+      "result": null,
+      "error": "Controller lost; no work replayed"
+    },
+    {
+      "id": "bb5c349f-ec76-411b-9447-80f0009674b0",
+      "request_key": "crash-queued",
+      "spec": "{\"steps\":100,\"delayMs\":20,\"fail\":false}",
+      "status": "interrupted",
+      "progress": null,
+      "result": null,
+      "error": "Controller lost; no work replayed"
+    }
+  ],
+  "events": [
+    {
+      "seq": 1,
+      "job_id": "83843991-8fd3-4c20-80d4-23a4a8d8e386",
+      "status": "queued",
+      "progress": null,
+      "at": 1795866000345
+    },
+    {
+      "seq": 2,
+      "job_id": "83843991-8fd3-4c20-80d4-23a4a8d8e386",
+      "status": "running",
+      "progress": null,
+      "at": 1795866000346
+    },
+    {
+      "seq": 3,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "queued",
+      "progress": null,
+      "at": 1795866000349
+    },
+    {
+      "seq": 4,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "running",
+      "progress": null,
+      "at": 1795866000349
+    },
+    {
+      "seq": 5,
+      "job_id": "f5207e18-f6bf-4c53-a59d-81ab466c607f",
+      "status": "queued",
+      "progress": null,
+      "at": 1795866000350
+    },
+    {
+      "seq": 6,
+      "job_id": "2a07f363-da43-4906-8406-ef5b44314a77",
+      "status": "queued",
+      "progress": null,
+      "at": 1795866000351
+    },
+    {
+      "seq": 7,
+      "job_id": "d7099015-193f-4b77-bab7-3ed6f25157ae",
+      "status": "queued",
+      "progress": null,
+      "at": 1795866000351
+    },
+    {
+      "seq": 8,
+      "job_id": "7c34f837-80d7-4b78-ab5e-94479b3a540b",
+      "status": "queued",
+      "progress": null,
+      "at": 1795866000351
+    },
+    {
+      "seq": 9,
+      "job_id": "83843991-8fd3-4c20-80d4-23a4a8d8e386",
+      "status": "progress",
+      "progress": "1/100",
+      "at": 1795866000370
+    },
+    {
+      "seq": 10,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "1/100",
+      "at": 1795866000371
+    },
+    {
+      "seq": 11,
+      "job_id": "2a07f363-da43-4906-8406-ef5b44314a77",
+      "status": "cancelled",
+      "progress": null,
+      "at": 1795866000374
+    },
+    {
+      "seq": 12,
+      "job_id": "83843991-8fd3-4c20-80d4-23a4a8d8e386",
+      "status": "cancelling",
+      "progress": null,
+      "at": 1795866000374
+    },
+    {
+      "seq": 13,
+      "job_id": "83843991-8fd3-4c20-80d4-23a4a8d8e386",
+      "status": "cancelled",
+      "progress": null,
+      "at": 1795866000375
+    },
+    {
+      "seq": 14,
+      "job_id": "f5207e18-f6bf-4c53-a59d-81ab466c607f",
+      "status": "running",
+      "progress": null,
+      "at": 1795866000375
+    },
+    {
+      "seq": 15,
+      "job_id": "f5207e18-f6bf-4c53-a59d-81ab466c607f",
+      "status": "progress",
+      "progress": "1/2",
+      "at": 1795866000387
+    },
+    {
+      "seq": 16,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "2/100",
+      "at": 1795866000392
+    },
+    {
+      "seq": 17,
+      "job_id": "f5207e18-f6bf-4c53-a59d-81ab466c607f",
+      "status": "progress",
+      "progress": "2/2",
+      "at": 1795866000397
+    },
+    {
+      "seq": 18,
+      "job_id": "f5207e18-f6bf-4c53-a59d-81ab466c607f",
+      "status": "failed",
+      "progress": null,
+      "at": 1795866000398
+    },
+    {
+      "seq": 19,
+      "job_id": "d7099015-193f-4b77-bab7-3ed6f25157ae",
+      "status": "running",
+      "progress": null,
+      "at": 1795866000398
+    },
+    {
+      "seq": 20,
+      "job_id": "d7099015-193f-4b77-bab7-3ed6f25157ae",
+      "status": "progress",
+      "progress": "1/3",
+      "at": 1795866000410
+    },
+    {
+      "seq": 21,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "3/100",
+      "at": 1795866000413
+    },
+    {
+      "seq": 22,
+      "job_id": "d7099015-193f-4b77-bab7-3ed6f25157ae",
+      "status": "progress",
+      "progress": "2/3",
+      "at": 1795866000421
+    },
+    {
+      "seq": 23,
+      "job_id": "d7099015-193f-4b77-bab7-3ed6f25157ae",
+      "status": "progress",
+      "progress": "3/3",
+      "at": 1795866000432
+    },
+    {
+      "seq": 24,
+      "job_id": "d7099015-193f-4b77-bab7-3ed6f25157ae",
+      "status": "completed",
+      "progress": null,
+      "at": 1795866000433
+    },
+    {
+      "seq": 25,
+      "job_id": "7c34f837-80d7-4b78-ab5e-94479b3a540b",
+      "status": "running",
+      "progress": null,
+      "at": 1795866000433
+    },
+    {
+      "seq": 26,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "4/100",
+      "at": 1795866000434
+    },
+    {
+      "seq": 27,
+      "job_id": "7c34f837-80d7-4b78-ab5e-94479b3a540b",
+      "status": "progress",
+      "progress": "1/3",
+      "at": 1795866000444
+    },
+    {
+      "seq": 28,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "5/100",
+      "at": 1795866000455
+    },
+    {
+      "seq": 29,
+      "job_id": "7c34f837-80d7-4b78-ab5e-94479b3a540b",
+      "status": "progress",
+      "progress": "2/3",
+      "at": 1795866000456
+    },
+    {
+      "seq": 30,
+      "job_id": "7c34f837-80d7-4b78-ab5e-94479b3a540b",
+      "status": "progress",
+      "progress": "3/3",
+      "at": 1795866000467
+    },
+    {
+      "seq": 31,
+      "job_id": "7c34f837-80d7-4b78-ab5e-94479b3a540b",
+      "status": "completed",
+      "progress": null,
+      "at": 1795866000467
+    },
+    {
+      "seq": 32,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "6/100",
+      "at": 1795866000477
+    },
+    {
+      "seq": 33,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "7/100",
+      "at": 1795866000498
+    },
+    {
+      "seq": 34,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "8/100",
+      "at": 1795866000520
+    },
+    {
+      "seq": 35,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "9/100",
+      "at": 1795866000542
+    },
+    {
+      "seq": 36,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "10/100",
+      "at": 1795866000563
+    },
+    {
+      "seq": 37,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "11/100",
+      "at": 1795866000585
+    },
+    {
+      "seq": 38,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "12/100",
+      "at": 1795866000609
+    },
+    {
+      "seq": 39,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "13/100",
+      "at": 1795866000632
+    },
+    {
+      "seq": 40,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "14/100",
+      "at": 1795866000654
+    },
+    {
+      "seq": 41,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "15/100",
+      "at": 1795866000677
+    },
+    {
+      "seq": 42,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "16/100",
+      "at": 1795866000700
+    },
+    {
+      "seq": 43,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "17/100",
+      "at": 1795866000723
+    },
+    {
+      "seq": 44,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "18/100",
+      "at": 1795866000745
+    },
+    {
+      "seq": 45,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "19/100",
+      "at": 1795866000768
+    },
+    {
+      "seq": 46,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "20/100",
+      "at": 1795866000791
+    },
+    {
+      "seq": 47,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "21/100",
+      "at": 1795866000813
+    },
+    {
+      "seq": 48,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "22/100",
+      "at": 1795866000836
+    },
+    {
+      "seq": 49,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "23/100",
+      "at": 1795866000860
+    },
+    {
+      "seq": 50,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "24/100",
+      "at": 1795866000881
+    },
+    {
+      "seq": 51,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "25/100",
+      "at": 1795866000902
+    },
+    {
+      "seq": 52,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "26/100",
+      "at": 1795866000924
+    },
+    {
+      "seq": 53,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "27/100",
+      "at": 1795866000945
+    },
+    {
+      "seq": 54,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "28/100",
+      "at": 1795866000966
+    },
+    {
+      "seq": 55,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "29/100",
+      "at": 1795866000988
+    },
+    {
+      "seq": 56,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "30/100",
+      "at": 1795866001011
+    },
+    {
+      "seq": 57,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "31/100",
+      "at": 1795866001033
+    },
+    {
+      "seq": 58,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "32/100",
+      "at": 1795866001055
+    },
+    {
+      "seq": 59,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "33/100",
+      "at": 1795866001077
+    },
+    {
+      "seq": 60,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "34/100",
+      "at": 1795866001099
+    },
+    {
+      "seq": 61,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "35/100",
+      "at": 1795866001122
+    },
+    {
+      "seq": 62,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "36/100",
+      "at": 1795866001146
+    },
+    {
+      "seq": 63,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "37/100",
+      "at": 1795866001170
+    },
+    {
+      "seq": 64,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "38/100",
+      "at": 1795866001192
+    },
+    {
+      "seq": 65,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "39/100",
+      "at": 1795866001214
+    },
+    {
+      "seq": 66,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "40/100",
+      "at": 1795866001235
+    },
+    {
+      "seq": 67,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "41/100",
+      "at": 1795866001256
+    },
+    {
+      "seq": 68,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "42/100",
+      "at": 1795866001277
+    },
+    {
+      "seq": 69,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "43/100",
+      "at": 1795866001298
+    },
+    {
+      "seq": 70,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "44/100",
+      "at": 1795866001320
+    },
+    {
+      "seq": 71,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "45/100",
+      "at": 1795866001341
+    },
+    {
+      "seq": 72,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "46/100",
+      "at": 1795866001362
+    },
+    {
+      "seq": 73,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "47/100",
+      "at": 1795866001387
+    },
+    {
+      "seq": 74,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "48/100",
+      "at": 1795866001410
+    },
+    {
+      "seq": 75,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "49/100",
+      "at": 1795866001433
+    },
+    {
+      "seq": 76,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "50/100",
+      "at": 1795866001456
+    },
+    {
+      "seq": 77,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "51/100",
+      "at": 1795866001478
+    },
+    {
+      "seq": 78,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "52/100",
+      "at": 1795866001505
+    },
+    {
+      "seq": 79,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "53/100",
+      "at": 1795866001528
+    },
+    {
+      "seq": 80,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "54/100",
+      "at": 1795866001551
+    },
+    {
+      "seq": 81,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "55/100",
+      "at": 1795866001575
+    },
+    {
+      "seq": 82,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "56/100",
+      "at": 1795866001598
+    },
+    {
+      "seq": 83,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "57/100",
+      "at": 1795866001623
+    },
+    {
+      "seq": 84,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "58/100",
+      "at": 1795866001646
+    },
+    {
+      "seq": 85,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "59/100",
+      "at": 1795866001669
+    },
+    {
+      "seq": 86,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "60/100",
+      "at": 1795866001692
+    },
+    {
+      "seq": 87,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "61/100",
+      "at": 1795866001714
+    },
+    {
+      "seq": 88,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "62/100",
+      "at": 1795866001737
+    },
+    {
+      "seq": 89,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "63/100",
+      "at": 1795866001763
+    },
+    {
+      "seq": 90,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "64/100",
+      "at": 1795866001790
+    },
+    {
+      "seq": 91,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "65/100",
+      "at": 1795866001813
+    },
+    {
+      "seq": 92,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "66/100",
+      "at": 1795866001836
+    },
+    {
+      "seq": 93,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "67/100",
+      "at": 1795866001864
+    },
+    {
+      "seq": 94,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "68/100",
+      "at": 1795866001887
+    },
+    {
+      "seq": 95,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "69/100",
+      "at": 1795866001909
+    },
+    {
+      "seq": 96,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "70/100",
+      "at": 1795866001933
+    },
+    {
+      "seq": 97,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "71/100",
+      "at": 1795866001956
+    },
+    {
+      "seq": 98,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "72/100",
+      "at": 1795866001979
+    },
+    {
+      "seq": 99,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "73/100",
+      "at": 1795866002002
+    },
+    {
+      "seq": 100,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "74/100",
+      "at": 1795866002025
+    },
+    {
+      "seq": 101,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "75/100",
+      "at": 1795866002048
+    },
+    {
+      "seq": 102,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "76/100",
+      "at": 1795866002072
+    },
+    {
+      "seq": 103,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "77/100",
+      "at": 1795866002100
+    },
+    {
+      "seq": 104,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "78/100",
+      "at": 1795866002127
+    },
+    {
+      "seq": 105,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "79/100",
+      "at": 1795866002150
+    },
+    {
+      "seq": 106,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "80/100",
+      "at": 1795866002173
+    },
+    {
+      "seq": 107,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "81/100",
+      "at": 1795866002199
+    },
+    {
+      "seq": 108,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "82/100",
+      "at": 1795866002222
+    },
+    {
+      "seq": 109,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "83/100",
+      "at": 1795866002244
+    },
+    {
+      "seq": 110,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "84/100",
+      "at": 1795866002266
+    },
+    {
+      "seq": 111,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "85/100",
+      "at": 1795866002287
+    },
+    {
+      "seq": 112,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "86/100",
+      "at": 1795866002309
+    },
+    {
+      "seq": 113,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "87/100",
+      "at": 1795866002331
+    },
+    {
+      "seq": 114,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "88/100",
+      "at": 1795866002353
+    },
+    {
+      "seq": 115,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "89/100",
+      "at": 1795866002379
+    },
+    {
+      "seq": 116,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "90/100",
+      "at": 1795866002405
+    },
+    {
+      "seq": 117,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "91/100",
+      "at": 1795866002427
+    },
+    {
+      "seq": 118,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "92/100",
+      "at": 1795866002449
+    },
+    {
+      "seq": 119,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "93/100",
+      "at": 1795866002472
+    },
+    {
+      "seq": 120,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "94/100",
+      "at": 1795866002494
+    },
+    {
+      "seq": 121,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "95/100",
+      "at": 1795866002519
+    },
+    {
+      "seq": 122,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "96/100",
+      "at": 1795866002540
+    },
+    {
+      "seq": 123,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "97/100",
+      "at": 1795866002565
+    },
+    {
+      "seq": 124,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "98/100",
+      "at": 1795866002586
+    },
+    {
+      "seq": 125,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "99/100",
+      "at": 1795866002607
+    },
+    {
+      "seq": 126,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "progress",
+      "progress": "100/100",
+      "at": 1795866002631
+    },
+    {
+      "seq": 127,
+      "job_id": "71c0c4ac-940d-4af8-b133-9686feb6da78",
+      "status": "completed",
+      "progress": null,
+      "at": 1795866002631
+    },
+    {
+      "seq": 128,
+      "job_id": "278f5e9e-36d3-43bd-9893-0cb38db3dca7",
+      "status": "queued",
+      "progress": null,
+      "at": 1795866002653
+    },
+    {
+      "seq": 129,
+      "job_id": "278f5e9e-36d3-43bd-9893-0cb38db3dca7",
+      "status": "running",
+      "progress": null,
+      "at": 1795866002653
+    },
+    {
+      "seq": 130,
+      "job_id": "d0daacb4-e17f-4a2d-b5dc-e4c6591738af",
+      "status": "queued",
+      "progress": null,
+      "at": 1795866002653
+    },
+    {
+      "seq": 131,
+      "job_id": "d0daacb4-e17f-4a2d-b5dc-e4c6591738af",
+      "status": "running",
+      "progress": null,
+      "at": 1795866002653
+    },
+    {
+      "seq": 132,
+      "job_id": "bb5c349f-ec76-411b-9447-80f0009674b0",
+      "status": "queued",
+      "progress": null,
+      "at": 1795866002653
+    },
+    {
+      "seq": 133,
+      "job_id": "278f5e9e-36d3-43bd-9893-0cb38db3dca7",
+      "status": "progress",
+      "progress": "1/100",
+      "at": 1795866002681
+    },
+    {
+      "seq": 134,
+      "job_id": "d0daacb4-e17f-4a2d-b5dc-e4c6591738af",
+      "status": "progress",
+      "progress": "1/100",
+      "at": 1795866002684
+    },
+    {
+      "seq": 135,
+      "job_id": "278f5e9e-36d3-43bd-9893-0cb38db3dca7",
+      "status": "interrupted",
+      "progress": null,
+      "at": 1795866002860
+    },
+    {
+      "seq": 136,
+      "job_id": "d0daacb4-e17f-4a2d-b5dc-e4c6591738af",
+      "status": "interrupted",
+      "progress": null,
+      "at": 1795866002860
+    },
+    {
+      "seq": 137,
+      "job_id": "bb5c349f-ec76-411b-9447-80f0009674b0",
+      "status": "interrupted",
+      "progress": null,
+      "at": 1795866002860
+    }
+  ]
+}
