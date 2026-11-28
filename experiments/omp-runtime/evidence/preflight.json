@@ -23,5 +23,5 @@
     "OMP_AUTH_BROKER_URL": false,
     "OMP_AUTH_BROKER_ACCOUNT_POOL_FILE": false
   },
-  "realInference": "not_run: no supported OMP credential binding supplied; Paperclip AI availability is separate"
+  "realInference": "not_run: preflight checks configuration and credential presence only; no provider request attempted"
 }
