@@ -45,5 +45,13 @@ for(const text of ['OK.','Okay','Unrelated response '+key]) {
   assert.equal(count,2);assert.ok(!JSON.stringify(outcome).includes(key));
   variants.push({variant:outcome.fixtureVariant,status:outcome.status,fixtureStatus:outcome.fixtureStatus});
 }
+let transportCalls=0;
+const brokenGeneration=await checkGemini({key,allowance:'free',transport:(async()=>{
+  transportCalls++;if(transportCalls===1)return Response.json({models:[{name:`models/${modelId}`,supportedGenerationMethods:['generateContent']}]});
+  throw Error(key);
+}) as any});
+assert.equal(brokenGeneration.status,'failed');assert.equal(brokenGeneration.generationAccepted,false);
+assert.equal(brokenGeneration.httpStatus,undefined);assert.equal(transportCalls,2);
+assert.ok(!JSON.stringify(brokenGeneration).includes(key));
 const evidence={kind:'SYNTHETIC_GEMINI_TRANSPORT_FIXTURES_NO_NETWORK_NO_INFERENCE',passed:true,model:modelId,checks:['missing key and allowance gate send nothing','pinned provider parses fixture SSE','one model listing and one capped generation','no tools or response/key leakage','401/402/403/429 stop without retry','unlisted model stops without fallback'],fixtureResult:success,variants};
 writeFileSync(evidencePath('gemini-check-synthetic.json'),JSON.stringify(evidence,null,2)+'\n');console.log(JSON.stringify({passed:true,kind:evidence.kind}));

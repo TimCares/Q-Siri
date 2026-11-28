@@ -20,6 +20,7 @@ export async function checkGemini({ key, allowance, transport = fetch }: {
   const timer=setTimeout(()=>abort.abort(),result.timeoutMs);
   const start=performance.now();
   let lastHttpStatus:number|undefined;
+  let generationHttpStatus:number|undefined;
   const guardedFetch:typeof fetch=async (input:any,init?:RequestInit) => {
     const url=new URL(typeof input==='string'?input:input instanceof URL?input.href:input.url);
     if(url.origin!=='https://generativelanguage.googleapis.com') throw Error('Unexpected provider origin');
@@ -31,6 +32,7 @@ export async function checkGemini({ key, allowance, transport = fetch }: {
     result.requests[kind]++;
     const response=await transport(input,{...init,redirect:'error',signal:abort.signal});
     lastHttpStatus=response.status;
+    if(kind==='generation')generationHttpStatus=response.status;
     return response;
   };
   try {
@@ -46,10 +48,10 @@ export async function checkGemini({ key, allowance, transport = fetch }: {
       apiKey:key,maxTokens:64,temperature:0,thinking:{enabled:false},signal:abort.signal,fetch:guardedFetch,
     });
     const output=await stream.result();
-    result.generationAccepted=lastHttpStatus!==undefined && lastHttpStatus>=200 && lastHttpStatus<300;
+    result.generationAccepted=generationHttpStatus!==undefined && generationHttpStatus>=200 && generationHttpStatus<300;
     result.stopReason=output.stopReason;
     result.usage={input:output.usage.input,output:output.usage.output,totalTokens:output.usage.totalTokens};
-    if(output.stopReason==='error'||output.stopReason==='aborted') return {...result,status:'failed',reason:abort.signal.aborted?'Deadline exceeded':'Pinned OMP inference failed',httpStatus:lastHttpStatus};
+    if(output.stopReason==='error'||output.stopReason==='aborted') return {...result,status:'failed',reason:abort.signal.aborted?'Deadline exceeded':'Pinned OMP inference failed',httpStatus:generationHttpStatus};
     const text=output.content.filter((p:any)=>p.type==='text').map((p:any)=>p.text).join('').trim();
     result.visibleTextReceived=text.length>0;
     result.textCharacters=text.length;
@@ -64,7 +66,7 @@ export async function checkGemini({ key, allowance, transport = fetch }: {
     // Preserve fixture mismatch explicitly; never expose arbitrary response text or key.
     return result;
   } catch {
-    return {...result,status:'failed',reason:abort.signal.aborted?'Deadline exceeded':'Provider transport/protocol failed',httpStatus:lastHttpStatus};
+    return {...result,status:'failed',reason:abort.signal.aborted?'Deadline exceeded':'Provider transport/protocol failed',httpStatus:result.requests.generation?generationHttpStatus:lastHttpStatus};
   } finally {clearTimeout(timer);result.elapsedMs=performance.now()-start;}
 }
 if(import.meta.main) {

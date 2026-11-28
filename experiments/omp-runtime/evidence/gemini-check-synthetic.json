@@ -40,7 +40,7 @@
     "fixtureStatus": "matched",
     "fixtureVariant": "exact_OK",
     "reason": "Model access and exact fixture response succeeded",
-    "elapsedMs": 15.135207999999977
+    "elapsedMs": 13.994584000000032
   },
   "variants": [
     {
