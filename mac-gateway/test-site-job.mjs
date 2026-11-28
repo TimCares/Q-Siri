@@ -123,12 +123,45 @@ test('the preview path is reported only after the file exists in that job folder
       assert.equal(done.executionCount, 1);
       const preview = done.result.previewPath;
       assert.equal(path.basename(preview), 'index.html');
-      assert.equal(path.relative(path.join(repo, 'jobs', 'sites', created.job.id), preview), 'index.html');
+      assert.equal(path.relative(path.join(repo, 'jobs', created.job.id), preview), 'index.html');
+      assert.equal(existsSync(path.join(repo, 'jobs', 'sites')), false);
       assert.match(readFileSync(preview, 'utf8'), /Kelp/);
       assert.equal(existsSync(path.join(repo, 'ios')), false);
       assert.equal(existsSync(path.join(repo, 'mac-gateway')), false);
       assert.equal(existsSync(path.join(repo, 'experiments')), false);
       assert.equal(existsSync(path.join(repo, 'package.json')), false);
+    });
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('a non-page file completes in the job folder without index.html', async () => {
+  const repo = realpathSync(mkdtempSync(path.join(tmpdir(), 'qsiri-open-note-')));
+  try {
+    const requests = createOpenRequest({
+      repoRoot: repo,
+      run({ repoRoot, jobId, text }) {
+        const { jobDir } = createJobDir(repoRoot, jobId);
+        const notePath = path.join(jobDir, 'notes.txt');
+        writeFileSync(notePath, `${text}\n`);
+        return { previewPath: realpathSync(notePath), files: ['notes.txt'] };
+      },
+    });
+    await withRuntime(requests, async (runtime) => {
+      const created = runtime.submit({
+        key: 'open-note-1',
+        command: 'open.request',
+        args: { text: 'Write a plain note titled Kelp' },
+      });
+      const done = await until(runtime, created.job.id);
+      assert.equal(done.status, 'completed');
+      const preview = done.result.previewPath;
+      assert.equal(path.basename(preview), 'notes.txt');
+      assert.equal(path.relative(path.join(repo, 'jobs', created.job.id), preview), 'notes.txt');
+      assert.equal(existsSync(path.join(repo, 'jobs', created.job.id, 'index.html')), false);
+      assert.equal(existsSync(path.join(repo, 'jobs', 'sites')), false);
+      assert.match(readFileSync(preview, 'utf8'), /Kelp/);
     });
   } finally {
     rmSync(repo, { recursive: true, force: true });
