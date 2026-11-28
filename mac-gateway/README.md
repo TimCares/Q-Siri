@@ -108,7 +108,7 @@ On the iPhone, rebuild Q-Siri and start a session the same way as the spoken pin
 
 The same spoken request uses one gateway key and cannot send twice. A different message needs its own recipient, text, repeat, and yes. If the recipient is not the named contact, the Mac refuses and does not call Messages.
 
-The first accepted send can raise an Automation prompt for the program that issues the command, asking to control Messages. Someone at the Mac has to allow it. Do not grant Full Disk Access. Do not open the Messages window to check delivery. If Messages does not return, look at the test contact's device before asking again.
+The first real send raises an Automation prompt for the app that launched the gateway, asking to control Messages. Started from Cursor, the prompt asks to let Cursor control Messages. Allow it once. The send fails until that prompt is allowed, and a later send can then complete. The prompt names the launching app, so a start from Terminal asks for Terminal instead. Do not grant Full Disk Access. Do not open the Messages window to check delivery. If Messages does not return, look at the test contact's device before asking again.
 
 Leave the existing `tailscale serve` publication as it is. This does not add a Shortcut, a window click, or a second tunnel.
 
