@@ -148,3 +148,27 @@ node experiments/omp-runtime/run.mjs preflight
 setup uses Node alone, downloads the pinned official Bun 1.4.5 macOS arm64/x64 release, verifies its embedded SHA-256 release digest, verifies the executable version, and installs only under experiments/omp-runtime/.state/tools. It is idempotent; it does not require a Gemini credential, sudo, shell-profile edits or a global install. install then installs the locked OMP dependencies under this experiment. Supported launcher operations automatically prefer BUN_BIN when explicitly supplied, then the local executable, then Bun on PATH, and require 1.4.5. If the key was entered only in a subshell that has since closed, it must be entered again with the hidden-input snippet before a presence check; never paste it into a command or task comment. A successful preflight still does not verify model access or billing eligibility.
 
 bootstrap-check.mjs reproduces missing Bun with an empty PATH, verifies the actionable error, performs a real checksum-verified local download, then runs frozen install/preflight from another cwd with no Gemini credential. evidence/bootstrap.json records the result. The Apple Silicon path is exercised here; the Intel download digest is recorded from the same official release but execution on Intel is unverified. See [Bun installation and direct downloads](https://bun.sh/docs/installation) and [pinned release](https://github.com/oven-sh/bun/releases/tag/bun-v1.4.5). Existing model/credit gates and the prior synthetic labels remain unchanged.
+
+## Authenticated Gemini smoke check after successful preflight
+
+Tim confirmed eligible free Gemini API quota in the task's authenticated allowance response on 28 November 2026. This resolves the allowance question for that project; it is a user confirmation, not an independent billing measurement. The local preflight output with GEMINI_API_KEY=true confirms environment delivery to that local process. The old hard-coded missing-binding message was corrected in 9ea770a; preflight intentionally makes no provider request.
+
+From the CAR-4 checkout, in the **same terminal environment that has GEMINI_API_KEY**, run:
+
+```sh
+CAR4_GEMINI_ALLOWANCE=free node experiments/omp-runtime/run.mjs gemini-check
+```
+
+This selects the exact `google/gemini-3.1-flash-lite` model from the pinned 19.2.1 catalog. Its text input/output has a free-tier listing in [Google's pricing documentation](https://aistudio.google.com/docs/pricing#gemini-3.1-flash-lite), checked 28 November 2026; account eligibility is the user's confirmed project condition. There is no automatic provider/model fallback or package upgrade. Do not use the allowance flag for a different unconfirmed project.
+
+The check first calls the official [models-list API](https://aistudio.google.com/api-reference/models) (one page of up to 1,000 models) and requires the selected model plus generateContent support to be listed. It then makes one tiny text-only inference through the actual OMP `streamGoogle` provider: “Reply with exactly OK.” Limits: 30 seconds total, 64 requested output tokens, no tools/grounding, at most one model-list network request plus one generation network request. The transport rejects extra requests/automatic retries and redirects to other origins. Missing key, missing allowance flag, unavailable catalog/model, authentication/payment/quota errors and inference failure stop the check. A local cap does not enforce a monetary limit at Google, and this command cannot inspect billing eligibility.
+
+Output is sanitized JSON containing model ID, status, request counts, whether the response matched the fixture, and token usage where returned. No key, account identifier, raw model response or raw provider error is printed. It is safe to share this JSON result for review; **never share the key**. An ignored local copy is written to `evidence/gemini-access-local.json`. All setup/cache/profile/temp files remain inside the experiment. The script uses process-local credentials directly and does not change development-agent settings.
+
+`gemini-test` runs offline transport fixtures instead of real network requests:
+
+```sh
+node experiments/omp-runtime/run.mjs gemini-test
+```
+
+The fixture suite verifies missing-key/allowance gates, native OMP stream parsing, request/output caps, sanitized output, listing rejection on 401/402/403/429 and unavailable-model handling without fallback. `evidence/gemini-check-synthetic.json` is explicitly synthetic: its nested fixture success is not evidence of real model access. No real Gemini request was made by the implementation run because the key exists only in Tim's local shell. A successful real smoke check will establish only model listing and tiny inference; it will not mark task delegation, responsiveness, cancellation or restart scenarios as model-verified.

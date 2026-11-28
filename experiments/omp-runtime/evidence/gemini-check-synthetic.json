@@ -1,0 +1,37 @@
+{
+  "kind": "SYNTHETIC_GEMINI_TRANSPORT_FIXTURES_NO_NETWORK_NO_INFERENCE",
+  "passed": true,
+  "model": "gemini-3.1-flash-lite",
+  "checks": [
+    "missing key and allowance gate send nothing",
+    "pinned provider parses fixture SSE",
+    "one model listing and one capped generation",
+    "no tools or response/key leakage",
+    "401/402/403/429 stop without retry",
+    "unlisted model stops without fallback"
+  ],
+  "fixtureResult": {
+    "kind": "GEMINI_ACCESS_AND_TINY_INFERENCE",
+    "provider": "google",
+    "model": "gemini-3.1-flash-lite",
+    "allowanceBasis": "user-confirmed eligible free quota",
+    "status": "passed",
+    "modelListed": true,
+    "inferenceSucceeded": true,
+    "requests": {
+      "modelList": 1,
+      "generation": 1
+    },
+    "maxOutputTokens": 64,
+    "timeoutMs": 30000,
+    "runtimeScenariosVerified": false,
+    "reason": "Model listing and one tiny native OMP provider request succeeded",
+    "outputMatchedFixture": true,
+    "usage": {
+      "input": 6,
+      "output": 1,
+      "totalTokens": 7
+    },
+    "elapsedMs": 15.19462500000003
+  }
+}
