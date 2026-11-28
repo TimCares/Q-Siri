@@ -32,15 +32,11 @@ final class AudioIO {
 
     var formatDescription: String {
         let format = engine.inputNode.outputFormat(forBus: 0)
-        return "capture=\(Int(format.sampleRate))Hz/\(format.channelCount)ch → PCM16/16000Hz/1ch; playback=24000Hz; engine=\(engine.isRunning)"
+        return "capture=\(Int(format.sampleRate))Hz/\(format.channelCount)ch → PCM16/16000Hz/1ch; playback=24000Hz; engine=\(engine.isRunning) player=\(player.isPlaying)"
     }
 
     func start(onDrop: @escaping @Sendable () -> Void) throws -> AsyncStream<MicPacket> {
-        let session = AVAudioSession.sharedInstance()
-        try session.setCategory(.playAndRecord, mode: .voiceChat,
-                                options: [.defaultToSpeaker, .allowBluetoothHFP])
-        try session.setPreferredIOBufferDuration(0.02)
-        try session.setActive(true)
+        try activateSession()
         try engine.inputNode.setVoiceProcessingEnabled(true)
         engine.attach(player)
         engine.connect(player, to: engine.mainMixerNode, format: output)
@@ -81,9 +77,7 @@ final class AudioIO {
         captureFormat = source
         captureRoute = route
         tapped = true
-        engine.prepare()
-        try engine.start()
-        player.play()
+        try startEngineAndPlayer()
         return stream
     }
 
@@ -91,21 +85,25 @@ final class AudioIO {
     // Retry only before any upload/playback and only with the same tap format;
     // format changes require a fresh session/converter. Route label may change
     // during Bluetooth HFP settle while the tap format stays identical.
+    // AVAudioEngineConfigurationChange leaves nodes attached but output edges
+    // stale — reconnect the player before restarting or buffers queue silently.
     func restartInitialGraph(allowRouteLabelChange: Bool = false) throws {
         guard tapped, let captureFormat,
               engine.inputNode.outputFormat(forBus: 0).isEqual(captureFormat),
               queuedSeconds == 0 else { throw AudioFailure.engineNotRunning }
         if !allowRouteLabelChange, route != captureRoute { throw AudioFailure.engineNotRunning }
         captureRoute = route
-        engine.prepare()
-        try engine.start()
-        player.play()
-        guard engine.isRunning else { throw AudioFailure.engineNotRunning }
+        try rebuildPlaybackPath()
     }
 
     // Completion uses device playback timing; subtracting the first chunk duration
     // estimates its onset. Bluetooth/output buffering and local VAD remain uncertainty.
-    func play(_ data: Data, firstPlayed: @escaping @MainActor (TimeInterval) -> Void) throws {
+    // Returns true when the player→mixer path was rebuilt before scheduling.
+    // forceRebuild: after AirPods HFP settle, isPlaying can stay true with a stale
+    // mixer edge — callers force one reconnect before the first audible chunk.
+    @discardableResult
+    func play(_ data: Data, forceRebuild: Bool = false,
+              firstPlayed: @escaping @MainActor (TimeInterval) -> Void) throws -> Bool {
         guard data.count % 2 == 0, !data.isEmpty, data.count <= 480_000 else { throw AudioFailure.invalidFormat }
         let frames = data.count / 2
         let duration = Double(frames) / 24_000
@@ -119,6 +117,13 @@ final class AudioIO {
                 samples[i] = Float(Int16(bitPattern: bits)) / 32768
             }
         }
+        // After HFP settle, the engine can report running while the player is idle
+        // or disconnected — repair before scheduling or audio stacks up unheard.
+        var repaired = false
+        if forceRebuild || !engine.isRunning || !player.isPlaying {
+            try rebuildPlaybackPath()
+            repaired = true
+        }
         queuedSeconds += duration
         let generation = playbackGeneration
         player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [weak self] _ in
@@ -129,6 +134,42 @@ final class AudioIO {
                 firstPlayed(onset)
             }
         }
+        if !player.isPlaying { player.play() }
+        return repaired
+    }
+
+    private func activateSession() throws {
+        let session = AVAudioSession.sharedInstance()
+        try session.setCategory(.playAndRecord, mode: .voiceChat,
+                                options: [.defaultToSpeaker, .allowBluetoothHFP])
+        try session.setPreferredIOBufferDuration(0.02)
+        try session.setActive(true)
+    }
+
+    private func rebuildPlaybackPath() throws {
+        // Drop any buffers that never reached the device; completions are ignored
+        // via the new generation so queuedSeconds cannot drift above real audio.
+        playbackGeneration = UUID()
+        queuedSeconds = 0
+        if player.isPlaying { player.stop() }
+        player.reset()
+        if engine.isRunning { engine.stop() }
+        try activateSession()
+        if engine.attachedNodes.contains(player) {
+            engine.disconnectNodeOutput(player)
+            engine.connect(player, to: engine.mainMixerNode, format: output)
+        } else {
+            engine.attach(player)
+            engine.connect(player, to: engine.mainMixerNode, format: output)
+        }
+        try startEngineAndPlayer()
+    }
+
+    private func startEngineAndPlayer() throws {
+        engine.prepare()
+        try engine.start()
+        player.play()
+        guard engine.isRunning, player.isPlaying else { throw AudioFailure.engineNotRunning }
     }
 
     func interrupt() {

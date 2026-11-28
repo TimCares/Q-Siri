@@ -216,6 +216,7 @@ final class VoiceSession: ObservableObject {
                         } else if self.settlingAudio, self.capturedPackets == 0, self.receivedAudioBytes == 0 {
                             do {
                                 try self.audio.restartInitialGraph(allowRouteLabelChange: true)
+                                self.retriedInitialGraph = true
                                 self.route = self.audio.route
                                 self.log("Audio graph restarted after startup route settle; capture format unchanged")
                             } catch {
@@ -282,13 +283,19 @@ final class VoiceSession: ObservableObject {
                 let end = speechEnd ?? lastVoice
                 if first { turn += 1 }
                 let turnNumber = turn
-                try audio.play(data) { [weak self] onset in
+                // First chunk after an initial graph restart must rebind playback;
+                // engine/player flags alone miss stale edges after HFP settle.
+                let forceRebuild = playedChunks == 0 && retriedInitialGraph
+                let repaired = try audio.play(data, forceRebuild: forceRebuild) { [weak self] onset in
                     guard let self, self.active, self.generation == id else { return }
                     self.playedChunks += 1
                     guard first else { return }
                     if let end, onset >= end {
                         self.log("Turn \(turnNumber): local EOS → playback estimate \(Int((onset - end) * 1000)) ms")
                     } else { self.log("Turn \(turnNumber): no reliable local speech endpoint") }
+                }
+                if repaired {
+                    log("Playback path rebuilt after route/config settle; player reconnected")
                 }
             }
         }
