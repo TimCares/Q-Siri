@@ -66,3 +66,16 @@ For the required test, connect/unlock the iPhone, trust the Mac, and select that
 For Simulator-only troubleshooting, choose Simulator → I/O → Audio Input → System or the intended Mac microphone, and Audio Output → the intended Mac output. Check host microphone permission. See [Apple's Simulator audio settings](https://developer.apple.com/documentation/xcode/configuring-a-simulator-for-your-environment). Simulator results never count as iPhone/AirPods proof.
 
 Every two seconds diagnostics now report cumulative converted microphone packets consumed by the uploader, successful upload bytes, peak microphone RMS in dBFS for that interval, received server messages/audio bytes, and playback-completed chunks. No conversation content is logged. Zero packets points to capture/conversion; increasing uploads with peak stuck at -120 dBFS means silence; nonzero received audio without playback completions points to the playback path. Positive upload counts prove client sends completed, not that the server recognized speech. This instrumentation still needs a rebuild and actual run before drawing conclusions.
+
+## Developer Mode missing on the iPhone
+
+Apple says the switch appears only after initiating pairing with Xcode (or a previous pairing). An iOS update is not the first step just to expose it:
+
+1. Connect the unlocked phone directly to the Mac with a data-capable USB cable; approve Trust prompts.
+2. In Xcode open Device Hub (or Window → Devices and Simulators in versions using that name), select the actual phone and start/complete pairing. If absent, check whether Finder sees the phone and try another data cable/port.
+3. On the phone open Settings → Privacy & Security → Developer Mode, enable it, restart and confirm Enable after unlocking.
+4. Select the actual phone as the QSiri run destination, choose your existing signing team and Run. Follow any explicit Xcode platform-support/version error if one appears rather than updating speculatively.
+
+[Apple's Developer Mode instructions](https://developer.apple.com/documentation/xcode/enabling-developer-mode-on-a-device).
+
+A reported Simulator run showed `engine=false`, zero converted packets and zero uploads despite accepted Gemini setup. The app now rejects that stopped-engine startup and monitors for subsequent engine stops; it no longer leaves that failure showing Live. This improves failure reporting, not proof of recovery. Hardware format changes can stop the engine according to [Apple's engine notification documentation](https://developer.apple.com/documentation/foundation/nsnotification/name-swift.struct/avaudioengineconfigurationchange); the exact reason for this Simulator engine stopping remains unconfirmed.

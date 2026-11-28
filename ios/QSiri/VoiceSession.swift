@@ -131,6 +131,10 @@ final class VoiceSession: ObservableObject {
                     let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] ?? [:]
                     try self.handle(object, id: id, ws: ws)
                 }
+            } catch AudioIO.AudioFailure.engineNotRunning {
+                if self.active, self.generation == id {
+                    self.stop("Audio engine did not stay running. Check input/output device and restart; no microphone audio uploaded.")
+                }
             } catch {
                 if self.active, self.generation == id {
                     // Never log raw errors: URL/request descriptions may include credentials.
@@ -146,6 +150,7 @@ final class VoiceSession: ObservableObject {
         if object["goAway"] != nil { stop("Server session expiring. Restart with a fresh token."); return }
         if object["setupComplete"] != nil, !ready {
             startupTimeout?.cancel()
+            log("Gemini setup accepted; starting audio engine")
             let stream = try audio.start { [weak self] in
                 Task { @MainActor in
                     guard let self, self.active, self.generation == id else { return }
@@ -161,6 +166,10 @@ final class VoiceSession: ObservableObject {
                 while !Task.isCancelled {
                     try? await Task.sleep(for: .seconds(2))
                     guard !Task.isCancelled, let self, self.active, self.generation == id else { return }
+                    guard self.audio.isRunning else {
+                        self.stop("Audio engine stopped after setup. Check audio route and restart with a fresh token.")
+                        return
+                    }
                     let db = Int(20 * log10(max(self.peakRMS, 0.000001)))
                     self.log("Audio: captured=\(self.capturedPackets) packets uploaded=\(self.uploadedBytes) bytes peak=\(db)dBFS received=\(self.receivedMessages) messages audio=\(self.receivedAudioBytes) bytes played=\(self.playedChunks) chunks")
                     if self.capturedPackets == 0 { self.log("No converted microphone packets yet; check input device/permission and runtime") }

@@ -24,6 +24,8 @@ final class AudioIO {
         return "in: \(s.currentRoute.inputs.map(\.portName).joined(separator: ", ")) → out: \(s.currentRoute.outputs.map(\.portName).joined(separator: ", "))"
     }
 
+    var isRunning: Bool { engine.isRunning }
+
     var formatDescription: String {
         let format = engine.inputNode.outputFormat(forBus: 0)
         return "capture=\(Int(format.sampleRate))Hz/\(format.channelCount)ch → PCM16/16000Hz/1ch; playback=24000Hz; engine=\(engine.isRunning)"
@@ -76,6 +78,7 @@ final class AudioIO {
         engine.prepare()
         try engine.start()
         player.play()
+        guard engine.isRunning else { throw AudioFailure.engineNotRunning }
         return stream
     }
 
@@ -124,5 +127,5 @@ final class AudioIO {
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 
-    enum AudioFailure: Error { case invalidFormat, playbackOverflow }
+    enum AudioFailure: Error { case invalidFormat, playbackOverflow, engineNotRunning }
 }
