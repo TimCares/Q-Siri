@@ -27,6 +27,7 @@ final class VoiceSession: ObservableObject {
     private var turn = 0
     private var diagnosticsTask: Task<Void, Never>?
     private var retriedInitialGraph = false
+    private var forcedPlaybackRebuildDone = false
     private var settlingAudio = false
     private var capturedPackets = 0
     private var uploadedBytes = 0
@@ -267,9 +268,9 @@ final class VoiceSession: ObservableObject {
                 let end = speechEnd ?? lastVoice
                 if first { turn += 1 }
                 let turnNumber = turn
-                // First chunk after an initial graph restart must rebind playback;
-                // engine/player flags alone miss stale edges after HFP settle.
-                let forceRebuild = playedChunks == 0 && retriedInitialGraph
+                // One reconnect after a startup graph restart; repeating while
+                // playedChunks==0 cleared each buffer and delayed the first reply.
+                let forceRebuild = retriedInitialGraph && !forcedPlaybackRebuildDone
                 let repaired = try audio.play(data, forceRebuild: forceRebuild) { [weak self] onset in
                     guard let self, self.active, self.generation == id else { return }
                     self.playedChunks += 1
@@ -279,6 +280,7 @@ final class VoiceSession: ObservableObject {
                     } else { self.log("Turn \(turnNumber): no reliable local speech endpoint") }
                 }
                 if repaired {
+                    forcedPlaybackRebuildDone = true
                     log("Playback path rebuilt after route/config settle; player reconnected")
                 }
             }
@@ -341,6 +343,7 @@ final class VoiceSession: ObservableObject {
         audio.stop()
         speechEnd = nil; lastVoice = nil; awaitingFirstAudio = true; turn = 0
         retriedInitialGraph = false
+        forcedPlaybackRebuildDone = false
         settlingAudio = false
         capturedPackets = 0; uploadedBytes = 0; receivedMessages = 0
         receivedAudioBytes = 0; playedChunks = 0; peakRMS = 0
