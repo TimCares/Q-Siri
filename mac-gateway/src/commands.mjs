@@ -120,6 +120,18 @@ export function parseCommand(command, rawArgs, context = {}) {
       },
     };
   }
+  if (command === 'calendar.create') {
+    const calendar = context.calendar;
+    if (!calendar) throw httpError(400, 'Calendar is not enabled');
+    const args = calendar.prepare(rawArgs ?? {});
+    return {
+      command,
+      args,
+      run(prepared, signal, _progress, meta) {
+        return calendar.create(prepared, signal, meta);
+      },
+    };
+  }
   const spec = COMMANDS[command];
   if (!spec) throw httpError(400, 'Unknown command');
   return { command, args: spec.validate(rawArgs ?? {}), run: spec.run };

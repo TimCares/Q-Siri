@@ -4,6 +4,7 @@ import { assertBindAllowed } from './bind.mjs';
 import { openLedger, resolveStateDir } from './ledger.mjs';
 import { createRuntime } from './runtime.mjs';
 import { createLiveMinter } from './live-token.mjs';
+import { createCalendar } from './calendar.mjs';
 import { createMessagesSender } from './messages.mjs';
 import { createOpenRequest } from './open-request.mjs';
 import { startServer } from './server.mjs';
@@ -57,8 +58,10 @@ try {
 
 const messages = createMessagesSender({ contact: process.env.QSIRI_IMESSAGE_CONTACT ?? '' });
 const repoRoot = path.resolve(gatewayRoot, '..');
+const calendar = createCalendar();
 const runtime = createRuntime(ledger, {
   messages,
+  calendar,
   requests: createOpenRequest({ repoRoot, ompRoot: process.env.QSIRI_OMP_ROOT ?? '' }),
 });
 const liveMinter = createLiveMinter({ apiKey: process.env.QSIRI_GEMINI_API_KEY ?? '' });
@@ -79,6 +82,7 @@ server.on('listening', () => {
     maxQueued,
     geminiKeyConfigured: liveMinter.configured,
     imessageContactNamed: messages.contactNamed,
+    calendarCommand: calendar.usesCalendarCommand,
   }));
 });
 server.on('error', (error) => {

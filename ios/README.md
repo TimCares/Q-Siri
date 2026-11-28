@@ -1,6 +1,6 @@
 # Q-Siri native voice prototype
 
-All app code lives in this subdirectory. Native SwiftUI, iOS 17+, no package dependencies. This is a reviewable implementation candidate. Voice on hardware was proved in the earlier iPhone session. This build calls the Mac during a live conversation. `mac_ping` submits `test.ping`. `send_imessage` submits one confirmed `messages.send` after the voice repeats the recipient and the exact text and hears yes. `open_request` submits `open.request` with the user's words and says a local file path only when the Mac result includes one. A slow gateway call is polled off the microphone loop. The same Gemini function-call id keeps the same gateway request key.
+All app code lives in this subdirectory. Native SwiftUI, iOS 17+, no package dependencies. This is a reviewable implementation candidate. Voice on hardware was proved in the earlier iPhone session. This build calls the Mac during a live conversation. `mac_ping` submits `test.ping`. `send_imessage` submits one confirmed `messages.send` after the voice repeats the recipient and the exact text and hears yes. `create_calendar_event` submits one confirmed `calendar.create` after the voice repeats the title, start, and end and hears yes. `open_request` submits `open.request` with the user's words and says a local file path only when the Mac result includes one. A slow gateway call is polled off the microphone loop. The same Gemini function-call id keeps the same gateway request key. The phone screens are unchanged.
 
 ## Spoken ping
 
@@ -12,6 +12,17 @@ Use this path when the Mac gateway is already running. Full gateway install: [`m
 4. When the status says Listening, say “Ping the Mac.” The line under the status must match the gateway: `Result: pong true` and `Ran 1 time`. The spoken reply should match that line. If the Mac is unreachable, the line says so.
 
 If both gateway fields are empty, Start still accepts a pasted token from `python3 ios/tools/mint_token.py`. That fallback does not call the Mac. Filling in only one gateway field is refused.
+
+## One confirmed calendar event
+
+Use the same Mac session as the spoken ping. The gateway install notes say how Calendar's permission prompt works.
+
+1. Start the voice session as in the spoken ping.
+2. Say the title, the start, and the end.
+3. Wait until the voice repeats all three. Say yes only if they are right.
+4. The line under the status is the Mac result. A created event names the title and the times Calendar recorded. The same yes does not create a second event.
+
+This does not change the phone's screens.
 
 ## One confirmed iMessage
 

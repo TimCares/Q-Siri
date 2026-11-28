@@ -2,7 +2,7 @@
 
 Minimal authenticated command gateway for Q-Siri. The phone submits a test command, reads durable job status and events, and cancels work. A long fixture does not block the next request. Repeating the same request key observes the original job and does not run it again.
 
-This directory is the phone's command path to the Mac. It can send one confirmed iMessage when a test contact is named. Until `QSIRI_IMESSAGE_CONTACT` is set to that phone number or email, `messages.send` is refused and Messages is not called. Other `messages.*` commands are still rejected, and no job row is created for a refusal. Tailscale is unchanged.
+This directory is the phone's command path to the Mac. It can send one confirmed iMessage when a test contact is named. Until `QSIRI_IMESSAGE_CONTACT` is set to that phone number or email, `messages.send` is refused and Messages is not called. Other `messages.*` commands are still rejected, and no job row is created for a refusal. It can also ask Calendar to create one event after the title, start, and end have been confirmed. Tailscale is unchanged.
 
 Job rules follow the [CAR-4](https://github.com/TimCares/Q-Siri/tree/car-4/runtime-experiment/experiments/omp-runtime) durable controller: write the intent before work starts, keep a cancelling job until the worker settles, and do not replay leftover work after the process dies. Nothing here imports `experiments/omp-runtime/`.
 
@@ -86,6 +86,22 @@ Publish the running gateway with the Tailscale serve steps in the phone procedur
 On the iPhone, rebuild Q-Siri, enter that URL and the gateway bearer, leave the fallback session token empty, and tap Start. When the status says Listening, say “Ping the Mac.” The line under the status is the gateway result. A finished ping reads `Result: pong true` and `Ran 1 time`. If the Mac cannot be reached, that line says so and does not claim success.
 
 The microphone loop does not wait on the gateway. A repeated spoken ping is a new request. A retry of the same tool-call id is not.
+
+## One confirmed calendar event
+
+The voice session asks for a title, a start, and an end, repeats all three, and waits for a spoken yes. Only then does the phone submit `calendar.create` with `confirmed: true`. The Mac asks Calendar to make that one event. A return with `created: true` means Calendar made it. The voice says the title and the times Calendar recorded.
+
+The ready line includes `"calendarCommand":true`. No extra environment variable is required. Restart the gateway after this build so the new command is loaded.
+
+On the iPhone, rebuild Q-Siri and start a session the same way as the spoken ping. Say the title and the start and end. The voice repeats all three. Say yes. The line under the status is the gateway result. A created event reads `Calendar created` plus the title, and `Ran 1 time`. The same spoken request uses one gateway key and cannot create a second event.
+
+The first real create raises a permission prompt for the app that launched the gateway, asking to control Calendar. Started from Cursor, the prompt names Cursor. Started from Terminal, it names Terminal. Allow it once. The create fails until that prompt is allowed, and the failure text is the result. Do not grant Full Disk Access. Do not use a Shortcut. This does not change the phone's screens.
+
+Check the confirmation gate without creating an event:
+
+```sh
+node --test mac-gateway/test-calendar-create.mjs
+```
 
 ## One confirmed iMessage
 
@@ -194,6 +210,7 @@ Commands:
 - `test.sleep` with `{ "ms": 50-10000, "steps": 1-20 }` reports progress and can be cancelled.
 - `test.fail` records a fixture failure.
 - `messages.send` with `{ "recipient", "text", "confirmed": true }` sends that one text on iMessage when `recipient` is the named test contact. The result `{ "accepted": true, "service": "iMessage", "receivedByOtherPerson": false }` means Messages accepted the request. While the contact is unnamed, the recipient differs, or `confirmed` is not true, the response is `400` and no job is created.
+- `calendar.create` with `{ "title", "start", "end", "confirmed": true }` asks Calendar to make one event. `start` and `end` are ISO-8601 datetimes. A missing offset uses this Mac's local time. The result `{ "created": true, "calendar", "eventId", "title", "start", "end" }` means Calendar made that event. `{ "alreadyPresent": true }` means that request key was already on the calendar, so Calendar was not asked to make another. While `confirmed` is not true, the response is `400` and no job is created. The same request key returns that job and does not make a second event.
 - `open.request` with `{ "text" }` hands those words to pinned oh-my-pi 19.2.1 through Bun 1.4.5. Set `QSIRI_OMP_ROOT` to the existing install. The worker does not install or upgrade it. Files stay under `jobs/<job-id>/`. The job finishes when the worker finishes those words. `previewPath` is included only when a file exists in that folder. A page is allowed there and is not required. The folder is not published.
 - Anything else, including other `messages.*` commands, is a `400` and creates no job.
 
@@ -208,6 +225,7 @@ State is `mac-gateway/.state/jobs.sqlite` (WAL, synchronous FULL) unless `QSIRI_
 ## Limits
 
 - One confirmed iMessage, and only to the named test contact, through Messages' `send` command. No inbox read, no Full Disk Access, and no Messages window. An unnamed contact refuses before that command runs.
+- One confirmed calendar event, through Calendar's own create. No calendar read command, no Shortcut, and no Full Disk Access. The first create can raise a permission prompt that names the app which launched the gateway. Allow that prompt. Do not grant any other access to get past it.
 - One Mac process owns the state directory.
 - Workers are cooperative. A future action has to honor cancel and must not block the Node event loop.
 - Crash recovery is process death (including `SIGKILL`), not a disk-failure or power-loss study.

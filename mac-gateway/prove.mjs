@@ -266,6 +266,21 @@ async function main() {
     assert(messagesLookup.status === 404, 'rejected messages command created a job');
     evidence.scenarios.messagesCommandRejected = true;
 
+    const calendar = await request(base, 'POST', '/v1/commands', {
+      key: 'cal-unconfirmed',
+      command: 'calendar.create',
+      args: {
+        title: 'not created',
+        start: '2026-11-29T16:00',
+        end: '2026-11-29T16:15',
+        confirmed: false,
+      },
+    });
+    const calendarLookup = await request(base, 'GET', '/v1/jobs?requestKey=cal-unconfirmed');
+    assert(calendar.status === 400 && calendar.json.error.includes('confirmation'), 'unconfirmed calendar create was accepted');
+    assert(calendarLookup.status === 404, 'rejected calendar command created a job');
+    evidence.scenarios.calendarCreateRequiresConfirmation = true;
+
     const created = await request(base, 'POST', '/v1/commands', { key: 'ping-1', command: 'test.ping', args: {} });
     assert(created.status === 201, 'first ping was not created');
     const ping = await untilJob(base, created.json.job.id, (job) => job.status === 'completed');

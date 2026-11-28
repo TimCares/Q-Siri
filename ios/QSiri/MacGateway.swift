@@ -28,6 +28,15 @@ enum OpenRequest {
     }
 }
 
+enum CreateCalendarEvent {
+    static let functionName = "create_calendar_event"
+    static let command = "calendar.create"
+
+    static func requestKey(callID: String) -> String {
+        MacPing.requestKey(callID: callID)
+    }
+}
+
 enum MacPing {
     static let functionName = "mac_ping"
     static let command = "test.ping"
@@ -76,6 +85,10 @@ struct GatewayJob {
         guard let object = result as? [String: Any] else { return "No result field." }
         if object["accepted"] as? Bool == true {
             return "Messages accepted the request. That does not mean the other person received it."
+        }
+        if object["created"] as? Bool == true {
+            let title = object["title"] as? String ?? "the event"
+            return "Calendar created \(title)."
         }
         if object["pong"] as? Bool == true { return "Result: pong true." }
         if object["pong"] as? Bool == false { return "Result: pong false." }
@@ -185,6 +198,17 @@ final class GatewayEndpoint {
         return try await poll(job)
     }
 
+    /// Submits one confirmed calendar event. The same request key always returns the original job.
+    func runCreate(requestKey: String, title: String, start: String, end: String) async throws -> GatewayJob {
+        let job: GatewayJob
+        do {
+            job = try await submitCreate(requestKey: requestKey, title: title, start: start, end: end)
+        } catch GatewayError.unreachable {
+            job = try await submitCreate(requestKey: requestKey, title: title, start: start, end: end)
+        }
+        return try await poll(job)
+    }
+
     /// Submits one open-ended request. The same request key always returns the original job.
     func runOpen(requestKey: String, text: String) async throws -> GatewayJob {
         let job: GatewayJob
@@ -217,6 +241,27 @@ final class GatewayEndpoint {
                 "args": [
                     "recipient": recipient,
                     "text": text,
+                    "confirmed": true,
+                ],
+            ]
+        )
+        guard status == 200 || status == 201, let job = GatewayJob.parse(envelope: payload) else {
+            throw failure(status: status, payload: payload, mint: false)
+        }
+        return job
+    }
+
+    private func submitCreate(requestKey: String, title: String, start: String, end: String) async throws -> GatewayJob {
+        let (status, payload) = try await send(
+            method: "POST",
+            path: "/v1/commands",
+            body: [
+                "key": requestKey,
+                "command": CreateCalendarEvent.command,
+                "args": [
+                    "title": title,
+                    "start": start,
+                    "end": end,
                     "confirmed": true,
                 ],
             ]

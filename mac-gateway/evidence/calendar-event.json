@@ -1,0 +1,48 @@
+{
+  "readback": {
+    "title": "Q-Siri confirmed check",
+    "start": "2026-11-29T16:00",
+    "end": "2026-11-29T16:15",
+    "confirmed": true,
+    "requestKey": "car18-confirmed-check"
+  },
+  "launchingApps": [
+    "node",
+    "/bin/zsh",
+    "/Users/timcares/.local/bin/agent",
+    "/Users/timcares/.nvm/versions/node/v26.13.1/bin/node"
+  ],
+  "node": "v26.13.1",
+  "platform": "darwin",
+  "created": true,
+  "replayCreated": false,
+  "executionCount": 1,
+  "eventCountAfterReplay": 1,
+  "permissionBlock": null,
+  "status": "interrupted",
+  "result": null,
+  "error": "Gateway restarted; work was not replayed",
+  "replayExecutionCount": 1,
+  "lookup": {
+    "code": 0,
+    "stdout": "1",
+    "stderr": ""
+  },
+  "event": {
+    "calendar": "Privat",
+    "eventId": "854DD5AC-8081-4B47-BCDD-2110E1FBAEF0",
+    "title": "Q-Siri confirmed check",
+    "description": "car18-confirmed-check",
+    "start": "Sunday, 29. November 2026 at 16:00:00",
+    "end": "Sunday, 29. November 2026 at 16:15:00"
+  },
+  "permission": {
+    "service": "kTCCServiceAppleEvents",
+    "target": "com.apple.iCal",
+    "named": "node",
+    "identifier": "/Users/timcares/.nvm/versions/node/v26.13.1/bin/node",
+    "approvedByTim": true,
+    "bypassed": false
+  },
+  "note": "The first run created the event and then stopped before the job row was completed. Reopening the ledger left that row interrupted, so the same request key did not run again. macOS recorded node as the process allowed to control Calendar."
+}

@@ -6,15 +6,17 @@ import UIKit
 @MainActor
 final class VoiceSession: ObservableObject {
     private static let systemInstructions = """
-    You are Q-Siri on Tim's iPhone. You have three Mac tools: mac_ping, send_imessage, and open_request.
+    You are Q-Siri on Tim's iPhone. You have four Mac tools: mac_ping, send_imessage, create_calendar_event, and open_request.
 
     mac_ping pings the Mac gateway and returns that gateway's real job status, result, and executionCount. When the user asks you to ping the Mac or check that the Mac gateway is up, call mac_ping. Say only what the tool result contains. Never claim the Mac answered if the tool failed, is unreachable, or is still running.
 
     send_imessage asks the Mac to send one iMessage. Ask for one recipient and the exact text when either is missing. The recipient is the phone number or email the user says. Do not invent either. Repeat that recipient and that exact text, then wait. Call send_imessage only after the user says yes to that same recipient and that same text. Call it once. If the result says Messages accepted the request, say that. Do not say the other person received it. If the result says the test contact is not named, or the recipient was refused, say that and stop. Do not call the tool again for that request. The same yes must not send twice. A different message needs its own recipient, text, repeat, and yes.
 
-    open_request hands the user's own words to the Mac as one open-ended request. When the user asks for something that is not a ping and not a confirmed iMessage, call open_request once with those words. Tell them it has started and keep the conversation going. Say a local file path only when the tool result includes previewPath. If there is no previewPath, say there is no file yet. Do not invent a URL.
+    create_calendar_event asks the Mac to create one calendar event. Ask for a title, a start, and an end when any is missing. Do not invent them. Repeat that title, that start, and that end, then wait. Call create_calendar_event only after the user says yes to that same title and those same times. Call it once. Pass start and end as ISO-8601 datetimes, for example 2026-11-29T16:00. If the result says Calendar created the event, say the title and the times it recorded. The same yes must not create a second event. A different event needs its own title, times, repeat, and yes.
 
-    Do not read messages, open chats, or run any other command.
+    open_request hands the user's own words to the Mac as one open-ended request. When the user asks for something that is not a ping, not a confirmed iMessage, and not a confirmed calendar event, call open_request once with those words. Tell them it has started and keep the conversation going. Say a local file path only when the tool result includes previewPath. If there is no previewPath, say there is no file yet. Do not invent a URL.
+
+    Do not read messages, open chats, read the calendar, or run any other command.
     """
 
     @Published var status = "Ready when you are."
@@ -485,6 +487,28 @@ final class VoiceSession: ObservableObject {
                             ],
                         ],
                         [
+                            "name": CreateCalendarEvent.functionName,
+                            "description": "Create one calendar event after the user has heard the title, the start, and the end and said yes. Call it once. created means Calendar made that event.",
+                            "parameters": [
+                                "type": "OBJECT",
+                                "properties": [
+                                    "title": [
+                                        "type": "STRING",
+                                        "description": "The event title the user confirmed.",
+                                    ],
+                                    "start": [
+                                        "type": "STRING",
+                                        "description": "The confirmed start as an ISO-8601 datetime, such as 2026-11-29T16:00.",
+                                    ],
+                                    "end": [
+                                        "type": "STRING",
+                                        "description": "The confirmed end as an ISO-8601 datetime.",
+                                    ],
+                                ],
+                                "required": ["title", "start", "end"],
+                            ],
+                        ],
+                        [
                             "name": OpenRequest.functionName,
                             "description": "Hand the user's words to the Mac as one open-ended request. Say it has started and keep talking. Say a local file path only when the result includes previewPath.",
                             "parameters": [
@@ -521,6 +545,8 @@ final class VoiceSession: ObservableObject {
                 dispatchMacPing(callID: callID)
             } else if name == SendIMessage.functionName {
                 dispatchSend(callID: callID, args: call["args"] as? [String: Any] ?? [:])
+            } else if name == CreateCalendarEvent.functionName {
+                dispatchCalendar(callID: callID, args: call["args"] as? [String: Any] ?? [:])
             } else if name == OpenRequest.functionName {
                 dispatchOpen(callID: callID, args: call["args"] as? [String: Any] ?? [:])
             } else {
@@ -617,6 +643,70 @@ final class VoiceSession: ObservableObject {
                 ])
             } catch {
                 self.log("iMessage result stayed on screen; it could not be sent back to the voice session")
+            }
+        }
+    }
+
+    private func dispatchCalendar(callID: String, args: [String: Any]) {
+        guard handledToolCalls.insert(callID).inserted else { return }
+        let generationAtCall = generation
+        let title = (args["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let start = (args["start"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let end = (args["end"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if title.isEmpty || start.isEmpty || end.isEmpty {
+            log("Calendar event was missing a title or a time; it was not sent to the Mac")
+            let response: [String: Any] = [
+                "status": "refused",
+                "created": false,
+                "error": "Ask for the missing title, start, or end, repeat all three, and wait for yes. Nothing was created.",
+            ]
+            Task { [weak self] in
+                guard let self, self.generation == generationAtCall, self.active, let sender = self.sender else { return }
+                try? await sender.send([
+                    "toolResponse": [
+                        "functionResponses": [[
+                            "id": callID,
+                            "name": CreateCalendarEvent.functionName,
+                            "response": response,
+                        ]],
+                    ],
+                ])
+            }
+            return
+        }
+        let gateway = activeGateway
+        let requestKey = CreateCalendarEvent.requestKey(callID: callID)
+        macToolInFlight += 1
+        jobLine = "Working on that."
+        publishListeningStatus()
+        log("Calendar event accepted; voice stays live")
+        Task { [weak self] in
+            guard let self else { return }
+            let outcome = await self.performCreate(
+                gateway: gateway,
+                requestKey: requestKey,
+                title: title,
+                start: start,
+                end: end
+            )
+            guard self.generation == generationAtCall else { return }
+            self.macToolInFlight = max(0, self.macToolInFlight - 1)
+            self.jobLine = outcome.line
+            self.publishListeningStatus()
+            self.log(outcome.logLine)
+            guard self.active, let sender = self.sender else { return }
+            do {
+                try await sender.send([
+                    "toolResponse": [
+                        "functionResponses": [[
+                            "id": callID,
+                            "name": CreateCalendarEvent.functionName,
+                            "response": outcome.response,
+                        ]],
+                    ],
+                ])
+            } catch {
+                self.log("Calendar result stayed on screen; it could not be sent back to the voice session")
             }
         }
     }
@@ -794,6 +884,85 @@ final class VoiceSession: ObservableObject {
             return "The send was interrupted on the Mac and was not run again."
         default:
             return "The send is \(job.status). Messages has not accepted it yet."
+        }
+    }
+
+    private func performCreate(
+        gateway: GatewayEndpoint?,
+        requestKey: String,
+        title: String,
+        start: String,
+        end: String
+    ) async -> (line: String, logLine: String, response: [String: Any]) {
+        guard let gateway else {
+            return (
+                "I can't reach your Mac right now. Nothing was created.",
+                "Calendar event skipped; gateway was not configured",
+                ["status": "unavailable", "created": false, "error": "Mac gateway is not configured"]
+            )
+        }
+        do {
+            let job = try await gateway.runCreate(requestKey: requestKey, title: title, start: start, end: end)
+            let line = describeCalendar(job)
+            var response = toolPayload(job)
+            response["created"] = (job.result as? [String: Any])?["created"] as? Bool ?? false
+            response["summary"] = line
+            return (line, "Calendar event status=\(job.status) executionCount=\(job.executionCount)", response)
+        } catch let error as GatewayError {
+            let line = calendarFailureLine(error)
+            return (line, "Calendar event refused before a job result", ["status": "refused", "created": false, "error": line])
+        } catch {
+            let line = "Calendar did not create the event. Nothing was created."
+            return (line, "Calendar event failed without a job result", ["status": "failed", "created": false, "error": line])
+        }
+    }
+
+    private func calendarFailureLine(_ error: GatewayError) -> String {
+        switch error {
+        case .unreachable:
+            return "I can't reach your Mac right now. Nothing was created."
+        case .unauthorized:
+            return "The Mac refused the gateway bearer. Nothing was created."
+        case .commandRejected(let message):
+            let folded = message.lowercased()
+            if folded.contains("confirmation") {
+                return "The Mac is still waiting for a spoken yes. Nothing was created."
+            }
+            if folded.contains("permission") {
+                return message
+            }
+            return "Calendar did not create the event. Nothing was created."
+        default:
+            return "Calendar did not create the event. Nothing was created."
+        }
+    }
+
+    private func describeCalendar(_ job: GatewayJob) -> String {
+        switch job.status {
+        case "completed":
+            let created = (job.result as? [String: Any])?["created"] as? Bool == true
+            let title = (job.result as? [String: Any])?["title"] as? String ?? "the event"
+            let start = (job.result as? [String: Any])?["start"] as? String ?? ""
+            let end = (job.result as? [String: Any])?["end"] as? String ?? ""
+            let alreadyPresent = (job.result as? [String: Any])?["alreadyPresent"] as? Bool == true
+            if alreadyPresent {
+                return "That event is already on the calendar. It was not created again."
+            }
+            if created {
+                return "Calendar created \(title), \(start) to \(end). Ran \(job.executionCount) time."
+            }
+            return "Calendar did not create the event. It was not created again."
+        case "failed":
+            if let error = job.error, error.localizedCaseInsensitiveContains("permission") {
+                return error
+            }
+            return "Calendar did not create the event. It was not created again."
+        case "cancelled":
+            return "The event was cancelled before Calendar created it."
+        case "interrupted":
+            return "The event was interrupted on the Mac and was not created again."
+        default:
+            return "The event is \(job.status). Calendar has not created it yet."
         }
     }
 
