@@ -179,6 +179,22 @@ final class AudioIO {
         player.play()
     }
 
+    // AirPods disconnect / speaker switch mid-session changes ports and often
+    // capture sample rate. Rebuild tap+converter+playback while keeping the
+    // AVAudioSession active so the Live WebSocket can continue.
+    func migrateToCurrentRoute(onDrop: @escaping @Sendable () -> Void) throws -> AsyncStream<MicPacket> {
+        playbackGeneration = UUID()
+        queuedSeconds = 0
+        if tapped { engine.inputNode.removeTap(onBus: 0); tapped = false }
+        if player.isPlaying { player.stop() }
+        player.reset()
+        if engine.isRunning { engine.stop() }
+        if engine.attachedNodes.contains(player) { engine.detach(player) }
+        captureFormat = nil
+        captureRoute = ""
+        return try start(onDrop: onDrop)
+    }
+
     func stop() {
         playbackGeneration = UUID()
         if tapped { engine.inputNode.removeTap(onBus: 0); tapped = false }
