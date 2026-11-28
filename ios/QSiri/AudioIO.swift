@@ -88,12 +88,15 @@ final class AudioIO {
     }
 
     // A startup hardware negotiation can stop the graph after start() returns.
-    // Retry only before any upload/playback and only with exactly the same route
-    // and tap format; format changes require a fresh session/converter.
-    func restartInitialGraph() throws {
+    // Retry only before any upload/playback and only with the same tap format;
+    // format changes require a fresh session/converter. Route label may change
+    // during Bluetooth HFP settle while the tap format stays identical.
+    func restartInitialGraph(allowRouteLabelChange: Bool = false) throws {
         guard tapped, let captureFormat,
               engine.inputNode.outputFormat(forBus: 0).isEqual(captureFormat),
-              route == captureRoute, queuedSeconds == 0 else { throw AudioFailure.engineNotRunning }
+              queuedSeconds == 0 else { throw AudioFailure.engineNotRunning }
+        if !allowRouteLabelChange, route != captureRoute { throw AudioFailure.engineNotRunning }
+        captureRoute = route
         engine.prepare()
         try engine.start()
         player.play()
