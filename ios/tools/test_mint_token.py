@@ -1,7 +1,10 @@
 import datetime as dt
 import json
 import unittest
-from mint_token import token_request, mint
+import ssl
+import urllib.error
+from unittest.mock import Mock
+from mint_token import token_request, mint, safe_failure, copy_token
 
 
 class Response:
@@ -31,6 +34,28 @@ class TokenTests(unittest.TestCase):
 
     def test_rejects_invalid_model(self):
         with self.assertRaises(ValueError): token_request("placeholder", "models/wrong")
+
+    def test_error_diagnostics_never_echo_credentials(self):
+        secret = "fake-private-value-must-not-appear"
+        for code in [400, 401, 403, 404, 429, 500]:
+            error = urllib.error.HTTPError("https://example.invalid/" + secret, code, secret, {}, None)
+            message = safe_failure(error)
+            self.assertIn("HTTP " + str(code), message)
+            self.assertNotIn(secret, message)
+        for error in [ValueError(secret), RuntimeError(secret), urllib.error.URLError(secret)]:
+            self.assertNotIn(secret, safe_failure(error))
+        tls = urllib.error.URLError(ssl.SSLCertVerificationError(1, secret))
+        self.assertIn("certificate verification", safe_failure(tls))
+        self.assertNotIn(secret, safe_failure(tls))
+
+    def test_clipboard_copies_without_printing(self):
+        runner = Mock()
+        copy_token("auth_tokens/test", runner)
+        args, kwargs = runner.call_args
+        self.assertEqual(args[0], ["/usr/bin/pbcopy"])
+        self.assertEqual(kwargs["input"], b"auth_tokens/test")
+        self.assertTrue(kwargs["check"])
+        self.assertIn("stderr", kwargs)
 
 
 if __name__ == "__main__": unittest.main()

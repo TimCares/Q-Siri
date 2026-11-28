@@ -37,3 +37,16 @@ The current agent sandbox prevents Xcode loading CoreSimulator and prevents dire
 - Apple [voice processing](https://developer.apple.com/documentation/avfaudio/avaudioionode/setvoiceprocessingenabled(_:)) and [Bluetooth HFP routing](https://developer.apple.com/documentation/avfaudio/avaudiosession/categoryoptions-swift.struct/allowbluetoothhfp).
 
 Use [the device test protocol](docs/device-tests.md) for the required evidence. Until those checks pass, the recommendation is **no-go for Mac integration**.
+
+## Token helper troubleshooting
+
+Rerun the current `python3 ios/tools/mint_token.py` from the repo root if the older helper said only “Token creation/copy failed.” It now reports the failed stage without echoing credentials, provider response bodies or raw exception text:
+
+- HTTP 400/401: check the copied existing API key; 400 may also mean invalid request configuration, so report the numeric code.
+- HTTP 403: check existing API/application restrictions and project permission; no billing change is implied by this code alone.
+- HTTP 404: report the code so the token endpoint/API version can be checked.
+- HTTP 429: current quota/rate limit; do not buy access or increase quota.
+- TLS certificate verification: repair the local Python certificate trust setup; never disable HTTPS verification.
+- Clipboard failure: Google created a token but it was not copied; use a local signed-in macOS terminal and mint a fresh one.
+
+A listed AI Studio key or Tier 1 project does not alone verify token creation or a Live session. Share only the fixed helper diagnostic, never keys or tokens.

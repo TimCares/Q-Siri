@@ -7,6 +7,8 @@ import json
 import re
 import subprocess
 import sys
+import ssl
+import urllib.error
 import urllib.request
 
 ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/auth_tokens"
@@ -34,6 +36,36 @@ def mint(key, model, opener=urllib.request.urlopen):
     return name
 
 
+# Only fixed messages and numeric HTTP status are printed. Never echo provider
+# messages, request headers, URLs, exception strings, response bodies, or tokens.
+def safe_failure(error):
+    if isinstance(error, urllib.error.HTTPError):
+        hints = {
+            400: "Google rejected the token request. Check the copied API key and request configuration.",
+            401: "Google did not authenticate this API key.",
+            403: "Google denied token creation. Check this key's API/application restrictions and existing project access.",
+            404: "Google did not find the token endpoint/resource. Report this code so the API version can be checked.",
+            429: "Existing quota/rate limit reached. Do not purchase access or increase quota.",
+        }
+        code = error.code
+        if not isinstance(code, int) or not 100 <= code <= 599:
+            return "Token request failed (unrecognized HTTP status)."
+        return "Token request failed: HTTP %d. %s" % (code, hints.get(code, "Google service error; retry later if temporary."))
+    reason = error.reason if isinstance(error, urllib.error.URLError) else error
+    if isinstance(reason, ssl.SSLCertVerificationError):
+        return "Token request failed: TLS certificate verification. Repair the local Python certificate trust setup; do not disable HTTPS verification."
+    if isinstance(error, (urllib.error.URLError, TimeoutError)):
+        return "Token request failed: network/DNS/TLS connection or timeout. Check local network and Python trust configuration."
+    if isinstance(error, (ValueError, TypeError, AttributeError)):
+        return "Token request failed: invalid model or unexpected token response. Report this message without any token or key."
+    return "Token request failed: local helper error. Report this category without raw exception details."
+
+
+def copy_token(token, runner=subprocess.run):
+    runner(["/usr/bin/pbcopy"], input=token.encode(), check=True,
+           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", default="gemini-3.8-live")
@@ -41,16 +73,21 @@ def main():
     if not sys.stdin.isatty():
         parser.error("Run interactively in a local terminal; do not pipe credentials.")
     print("Use only an existing Gemini API project with Live access and quota. No purchase or quota change is performed.")
-    key = getpass.getpass("Existing Gemini API key (hidden, used only in memory): ")
+    key = getpass.getpass("Existing Gemini API key (hidden, used only in memory): ").strip()
     if not key:
+        print("No API key entered; no request sent.", file=sys.stderr)
         return 1
     try:
         token = mint(key, args.model)
+    except Exception as error:
+        print(safe_failure(error), file=sys.stderr)
+        return 1
+    finally:
         key = ""
-        subprocess.run(["/usr/bin/pbcopy"], input=token.encode(), check=True)
+    try:
+        copy_token(token)
     except Exception:
-        # Exceptions/HTTP response bodies can include credentials. Do not print them.
-        print("Token creation/copy failed. Check existing project access, model, network, and macOS clipboard locally.", file=sys.stderr)
+        print("Google created a token, but macOS clipboard copy failed. Run in a local signed-in macOS terminal, then mint a fresh token.", file=sys.stderr)
         return 1
     print("Single-use token copied. Paste into Q-Siri and tap Start within 60 seconds.")
     print("Token creation alone does not verify Live access; wait for the app's Setup accepted diagnostic.")
