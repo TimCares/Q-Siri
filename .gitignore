@@ -1,0 +1,11 @@
+.tmp/
+.DS_Store
+ios/build/
+*.xcuserstate
+xcuserdata/
+.env
+.env.*
+__pycache__/
+*.pyc
+.paperclip-inbound/
+ios/QSiri.xcodeproj/project.xcworkspace/xcuserdata/

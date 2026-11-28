@@ -1,0 +1,590 @@
+import Foundation
+import AVFoundation
+import Combine
+import UIKit
+
+@MainActor
+final class VoiceSession: ObservableObject {
+    @Published var status = "Ready when you are."
+    @Published var route = "No active route"
+    @Published var active = false
+    @Published var token = ""
+    @Published var gatewayURL = ""
+    @Published var gatewayToken = ""
+    @Published var jobLine = ""
+    @Published var model = "gemini-3.8-live"
+    @Published var logs: [String] = []
+    private let audio = AudioIO()
+    private var socket: URLSessionWebSocketTask?
+    private var connection: URLSession?
+    private var receiveTask: Task<Void, Never>?
+    private var sendTask: Task<Void, Never>?
+    private var deadline: Task<Void, Never>?
+    private var startupTimeout: Task<Void, Never>?
+    private var observers: [NSObjectProtocol] = []
+    private var generation = UUID()
+    private var ready = false
+    private var speechEnd: TimeInterval?
+    private var lastVoice: TimeInterval?
+    private var awaitingFirstAudio = true
+    private var turn = 0
+    private var diagnosticsTask: Task<Void, Never>?
+    private var retriedInitialGraph = false
+    private var settlingAudio = false
+    private var capturedPackets = 0
+    private var uploadedBytes = 0
+    private var receivedMessages = 0
+    private var receivedAudioBytes = 0
+    private var playedChunks = 0
+    private var peakRMS: Float = 0
+    private var sender: WebSocketSender?
+    private var activeGateway: GatewayEndpoint?
+    private var handledToolCalls = Set<String>()
+    private var macToolInFlight = 0
+    private static let gatewayURLKey = "qsiri.gateway.url"
+    #if targetEnvironment(simulator)
+    let runtimeLabel = "Simulator — microphone comes from your Mac. Use a physical iPhone for device tests."
+    #else
+    let runtimeLabel = ProcessInfo.processInfo.isiOSAppOnMac
+        ? "iOS app running on Mac — use a physical iPhone for device tests."
+        : "Physical iOS device runtime"
+    #endif
+
+    init() {
+        gatewayURL = UserDefaults.standard.string(forKey: Self.gatewayURLKey) ?? ""
+        gatewayToken = GatewayKeychain.load() ?? ""
+        let center = NotificationCenter.default
+        for name in [AVAudioSession.routeChangeNotification, AVAudioSession.interruptionNotification,
+                     AVAudioSession.mediaServicesWereResetNotification] {
+            observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] note in
+                let event = note.name.rawValue
+                let isRouteChange = note.name == AVAudioSession.routeChangeNotification
+                Task { @MainActor in
+                    guard let self, self.active, self.ready else { return }
+                    let currentRoute = self.audio.route
+                    if isRouteChange {
+                        if currentRoute == self.route { return }
+                        self.route = currentRoute
+                        // AirPods HFP renegotiates sample rate/ports right after start;
+                        // do not kill the session until the first mic packet lands.
+                        if self.settlingAudio {
+                            self.log("Route settled during startup: \(currentRoute)")
+                            return
+                        }
+                        self.stop("Audio event: \(event). Check route and restart with a fresh token.")
+                        return
+                    }
+                    self.route = currentRoute
+                    self.stop("Audio event: \(event). Check route and restart with a fresh token.")
+                }
+            })
+        }
+        observers.append(center.addObserver(forName: UIApplication.protectedDataWillBecomeUnavailableNotification,
+                                             object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.log("Device locked/protected data unavailable") }
+        })
+    }
+
+    func log(_ text: String) {
+        let time = String(format: "%.3f", ProcessInfo.processInfo.systemUptime)
+        logs.append("\(time) \(text)")
+        if logs.count > 300 { logs.removeFirst(logs.count - 300) }
+    }
+
+    func saveGatewaySettings() {
+        let url = gatewayURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let bearer = gatewayToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        UserDefaults.standard.set(url, forKey: Self.gatewayURLKey)
+        if bearer.isEmpty { GatewayKeychain.delete() }
+        else { GatewayKeychain.save(bearer) }
+    }
+
+    func start() {
+        guard !active else { return }
+        guard !model.isEmpty else { status = "Enter a Live model"; return }
+        saveGatewaySettings()
+        let pasted = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        token = ""
+        let gatewayPlan = prepareGateway()
+        if case .failed(let reason) = gatewayPlan {
+            status = reason
+            log("Start blocked: gateway settings are incomplete; no connection attempted")
+            return
+        }
+        if case .unused = gatewayPlan, !pasted.hasPrefix("auth_tokens/") {
+            status = "Couldn't start the voice session. Add the Mac gateway, or paste a session token."
+            log("Start blocked: no gateway and no session token; no connection attempted")
+            return
+        }
+        logs.removeAll(keepingCapacity: true)
+        jobLine = ""
+        handledToolCalls.removeAll()
+        macToolInFlight = 0
+        activeGateway = nil
+        active = true
+        status = "Connecting…"
+        generation = UUID()
+        let id = generation
+        receiveTask = Task { [weak self] in
+            guard let self else { return }
+            let allowed = await AVAudioApplication.requestRecordPermission()
+            guard self.active, self.generation == id else { return }
+            guard allowed else { self.stop("Microphone permission denied. Enable it in Settings."); return }
+            let credential: String
+            switch gatewayPlan {
+            case .failed(let reason):
+                self.stop(reason)
+                return
+            case .ready(let endpoint):
+                do {
+                    credential = try await endpoint.mintLiveToken(model: self.model)
+                    guard self.active, self.generation == id else { return }
+                    self.activeGateway = endpoint
+                    self.log("Mac minted a short-lived voice credential")
+                } catch {
+                    self.stop(self.mintFailureCopy(error))
+                    return
+                }
+            case .unused:
+                guard pasted.hasPrefix("auth_tokens/") else {
+                    self.stop("Couldn't start the voice session. Add the Mac gateway, or paste a session token from the Mac helper.")
+                    return
+                }
+                credential = pasted
+                self.log("Using a pasted session token; Mac mint was not configured")
+            }
+            self.connect(credential: credential, id: id)
+        }
+    }
+
+    private func connect(credential: String, id: UUID) {
+        status = "Connecting…"
+        log(runtimeLabel)
+        log("Session start model=\(model) iOS=\(UIDevice.current.systemVersion)")
+        let url = URL(string: "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContentConstrained")!
+        var request = URLRequest(url: url)
+        request.setValue("Token \(credential)", forHTTPHeaderField: "Authorization")
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 20
+        let session = URLSession(configuration: config)
+        connection = session
+        let ws = session.webSocketTask(with: request)
+        socket = ws
+        let outgoing = WebSocketSender(task: ws)
+        sender = outgoing
+        ws.maximumMessageSize = 2_000_000
+        ws.resume()
+        startupTimeout = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(20))
+            guard !Task.isCancelled, let self, self.active, self.generation == id, !self.ready else { return }
+            self.stop("Setup timed out. Check Live access and mint a fresh token.")
+        }
+        receiveTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                try await outgoing.send(self.setupMessage())
+                while !Task.isCancelled, self.active, self.generation == id {
+                    let message = try await ws.receive()
+                    guard self.active, self.generation == id else { break }
+                    let data: Data
+                    switch message {
+                    case .data(let value): data = value
+                    case .string(let value): data = Data(value.utf8)
+                    @unknown default: continue
+                    }
+                    let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] ?? [:]
+                    try self.handle(object, id: id, ws: ws)
+                }
+            } catch AudioIO.AudioFailure.playbackOverflow {
+                if self.active, self.generation == id {
+                    self.stop("Playback queue exceeded 20 seconds; stopped locally (not a confirmed network failure).")
+                }
+            } catch AudioIO.AudioFailure.invalidFormat {
+                if self.active, self.generation == id {
+                    self.stop("Audio format/buffer invalid; stopped locally.")
+                }
+            } catch AudioIO.AudioFailure.engineNotRunning {
+                if self.active, self.generation == id {
+                    self.stop("Audio engine did not stay running. Check input/output device and restart; no microphone audio uploaded.")
+                }
+            } catch {
+                if self.active, self.generation == id {
+                    // Never log raw errors: URL/request descriptions may include credentials.
+                    let failure = error as NSError
+                    if failure.domain == NSURLErrorDomain {
+                        self.stop("WebSocket receive failed: URL error code \(failure.code), close code \(ws.closeCode.rawValue).")
+                    } else if failure.domain == NSCocoaErrorDomain, failure.code == 3840 {
+                        self.stop("Server message JSON could not be decoded.")
+                    } else {
+                        self.stop("Session failed: unclassified local/network error; close code \(ws.closeCode.rawValue).")
+                    }
+                }
+            }
+        }
+    }
+
+    private func handle(_ object: [String: Any], id: UUID, ws: URLSessionWebSocketTask) throws {
+        receivedMessages += 1
+        if let toolCall = object["toolCall"] as? [String: Any] {
+            acceptToolCall(toolCall)
+        }
+        if object["error"] != nil { stop("Gemini rejected session. Verify Live access/model/quota; no automatic retry."); return }
+        if object["goAway"] != nil { stop("Server session expiring. Restart with a fresh token."); return }
+        if object["setupComplete"] != nil, !ready {
+            startupTimeout?.cancel()
+            log("Gemini setup accepted; starting audio engine")
+            let stream = try audio.start { [weak self] in
+                Task { @MainActor in
+                    guard let self, self.active, self.generation == id else { return }
+                    self.stop("Microphone conversion or send backlog failed; session stopped.")
+                }
+            }
+            ready = true
+            settlingAudio = true
+            route = audio.route
+            status = "Starting audio — waiting for microphone"
+            log("Setup accepted; \(route)")
+            log(audio.formatDescription)
+            // AirPods HFP often stops the graph before the first diagnostic tick;
+            // recover immediately so the first reply is not delayed ~2–5 s.
+            if !recoverStartupGraphIfNeeded() { return }
+            let settleDeadline = ProcessInfo.processInfo.systemUptime + 8
+            diagnosticsTask = Task { [weak self] in
+                var lastStatusLog = ProcessInfo.processInfo.systemUptime
+                while !Task.isCancelled {
+                    let settlePoll = self?.settlingAudio == true
+                    try? await Task.sleep(for: .milliseconds(settlePoll ? 250 : 2000))
+                    guard !Task.isCancelled, let self, self.active, self.generation == id else { return }
+                    if self.settlingAudio, self.capturedPackets == 0,
+                       ProcessInfo.processInfo.systemUptime >= settleDeadline {
+                        self.stop("Audio startup did not produce microphone packets within 8 seconds. Check AirPods route and restart with a fresh token.")
+                        return
+                    }
+                    if !self.recoverStartupGraphIfNeeded() { return }
+                    let now = ProcessInfo.processInfo.systemUptime
+                    guard now - lastStatusLog >= 2 else { continue }
+                    lastStatusLog = now
+                    let db = Int(20 * log10(max(self.peakRMS, 0.000001)))
+                    self.log("Audio: captured=\(self.capturedPackets) packets uploaded=\(self.uploadedBytes) bytes peak=\(db)dBFS received=\(self.receivedMessages) messages audio=\(self.receivedAudioBytes) bytes played=\(self.playedChunks) chunks queued=\(String(format: "%.2f", self.audio.bufferedSeconds))s")
+                    if self.capturedPackets == 0 { self.log("No converted microphone packets yet; check input device/permission and runtime") }
+                    self.peakRMS = 0
+                }
+            }
+            sendTask = Task { [weak self] in
+                guard let self else { return }
+                do {
+                    for await packet in stream {
+                        guard !Task.isCancelled, self.active, self.generation == id else { break }
+                        self.capturedPackets += 1
+                        self.peakRMS = max(self.peakRMS, packet.rms)
+                        if packet.voiced {
+                            self.lastVoice = packet.capturedAt
+                            self.speechEnd = nil
+                        } else if let last = self.lastVoice, packet.capturedAt - last > 0.3 {
+                            self.speechEnd = last
+                        }
+                        try await self.sender?.send(["realtimeInput": ["audio": ["mimeType": "audio/pcm;rate=16000",
+                                                                                      "data": packet.data.base64EncodedString()]]])
+                        self.uploadedBytes += packet.data.count
+                        if self.capturedPackets == 1 {
+                            self.settlingAudio = false
+                            self.publishListeningStatus()
+                            self.log("First microphone packet uploaded")
+                        }
+                    }
+                } catch {
+                    if self.active, self.generation == id { self.stop("Audio upload failed") }
+                }
+            }
+            deadline = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(480))
+                guard !Task.isCancelled, let self, self.generation == id else { return }
+                self.stop("Eight-minute prototype session limit. Mint a fresh token to restart.")
+            }
+        }
+        guard let content = object["serverContent"] as? [String: Any] else { return }
+        if content["interrupted"] as? Bool == true {
+            audio.interrupt()
+            awaitingFirstAudio = true
+            log("Server barge-in: queued playback cleared")
+        }
+        if let turnData = content["modelTurn"] as? [String: Any],
+           let parts = turnData["parts"] as? [[String: Any]] {
+            for part in parts {
+                guard let inline = part["inlineData"] as? [String: Any],
+                      let mime = inline["mimeType"] as? String, mime.hasPrefix("audio/pcm"),
+                      let encoded = inline["data"] as? String, let data = Data(base64Encoded: encoded) else { continue }
+                receivedAudioBytes += data.count
+                let first = awaitingFirstAudio
+                awaitingFirstAudio = false
+                let end = speechEnd ?? lastVoice
+                if first { turn += 1 }
+                let turnNumber = turn
+                // First chunk after an initial graph restart must rebind playback;
+                // engine/player flags alone miss stale edges after HFP settle.
+                let forceRebuild = playedChunks == 0 && retriedInitialGraph
+                let repaired = try audio.play(data, forceRebuild: forceRebuild) { [weak self] onset in
+                    guard let self, self.active, self.generation == id else { return }
+                    self.playedChunks += 1
+                    guard first else { return }
+                    if let end, onset >= end {
+                        self.log("Turn \(turnNumber): local EOS → playback estimate \(Int((onset - end) * 1000)) ms")
+                    } else { self.log("Turn \(turnNumber): no reliable local speech endpoint") }
+                }
+                if repaired {
+                    log("Playback path rebuilt after route/config settle; player reconnected")
+                }
+            }
+        }
+        if content["turnComplete"] as? Bool == true {
+            awaitingFirstAudio = true
+            speechEnd = nil
+            lastVoice = nil
+            log("Model turn complete")
+        }
+    }
+
+    // Returns false when recovery failed and the session was stopped.
+    private func recoverStartupGraphIfNeeded() -> Bool {
+        guard active, !audio.isRunning else { return true }
+        if capturedPackets == 0, receivedAudioBytes == 0, !retriedInitialGraph {
+            retriedInitialGraph = true
+            do {
+                try audio.restartInitialGraph()
+                route = audio.route
+                log("Initial audio graph restarted once; route and capture format unchanged")
+                return true
+            } catch {
+                stop("Audio startup recovery failed or route/format changed. Restart with a fresh token.")
+                return false
+            }
+        }
+        if settlingAudio, capturedPackets == 0, receivedAudioBytes == 0 {
+            do {
+                try audio.restartInitialGraph(allowRouteLabelChange: true)
+                retriedInitialGraph = true
+                route = audio.route
+                log("Audio graph restarted after startup route settle; capture format unchanged")
+                return true
+            } catch {
+                log("Audio engine still stopped while route settles; waiting for first microphone packet")
+                return true
+            }
+        }
+        stop("Audio engine stopped after setup. Check audio route and restart with a fresh token.")
+        return false
+    }
+
+    func stop(_ reason: String) {
+        generation = UUID()
+        ready = false
+        active = false
+        receiveTask?.cancel(); receiveTask = nil
+        sendTask?.cancel(); sendTask = nil
+        deadline?.cancel(); deadline = nil
+        diagnosticsTask?.cancel(); diagnosticsTask = nil
+        startupTimeout?.cancel(); startupTimeout = nil
+        sender = nil
+        activeGateway = nil
+        socket?.cancel(with: .normalClosure, reason: nil); socket = nil
+        connection?.invalidateAndCancel(); connection = nil
+        audio.stop()
+        speechEnd = nil; lastVoice = nil; awaitingFirstAudio = true; turn = 0
+        retriedInitialGraph = false
+        settlingAudio = false
+        capturedPackets = 0; uploadedBytes = 0; receivedMessages = 0
+        receivedAudioBytes = 0; playedChunks = 0; peakRMS = 0
+        macToolInFlight = 0
+        status = reason
+        log(reason)
+    }
+
+    private enum GatewayPreparation {
+        case unused
+        case ready(GatewayEndpoint)
+        case failed(String)
+    }
+
+    private func prepareGateway() -> GatewayPreparation {
+        let url = gatewayURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        let bearer = gatewayToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        if url.isEmpty && bearer.isEmpty { return .unused }
+        if url.isEmpty || bearer.isEmpty {
+            return .failed("Couldn't start the voice session. The Mac gateway needs both its URL and bearer.")
+        }
+        guard let endpoint = GatewayEndpoint(urlString: url, bearer: bearer) else {
+            return .failed("Couldn't start the voice session. The gateway URL needs to be an http or https address, and the bearer must be at least 16 characters.")
+        }
+        return .ready(endpoint)
+    }
+
+    private func mintFailureCopy(_ error: Error) -> String {
+        guard let gatewayError = error as? GatewayError else {
+            return "Couldn't start the voice session. The Mac could not mint a voice credential."
+        }
+        switch gatewayError {
+        case .unauthorized:
+            return "Couldn't start the voice session. The gateway bearer was rejected."
+        case .geminiKeyMissing:
+            return "Couldn't start the voice session. Set the Gemini key on the Mac and leave the gateway running."
+        case .unreachable:
+            return "I can't reach your Mac right now."
+        case .mintRejected, .invalidResponse:
+            return "Couldn't start the voice session. The Mac could not mint a voice credential."
+        }
+    }
+
+    private func setupMessage() -> [String: Any] {
+        [
+            "setup": [
+                "model": "models/\(model)",
+                "generationConfig": ["responseModalities": ["AUDIO"]],
+                "systemInstruction": [
+                    "parts": [[
+                        "text": "You are Q-Siri on Tim's iPhone. You have one Mac tool, mac_ping. It pings the Mac gateway and returns that gateway's real job status, result, and executionCount. When the user asks you to ping the Mac or check that the Mac gateway is up, call mac_ping. Say only what the tool result contains. Never claim the Mac answered if the tool failed, is unreachable, or is still running. Do not send messages or run any other command.",
+                    ]],
+                ],
+                "tools": [[
+                    "functionDeclarations": [[
+                        "name": MacPing.functionName,
+                        "description": "Ping the Mac gateway. Returns the real job status, result, and executionCount. executionCount 1 means this request ran once.",
+                        "parameters": [
+                            "type": "OBJECT",
+                            "properties": [String: String](),
+                        ],
+                    ]],
+                ]],
+            ],
+        ]
+    }
+
+    private func publishListeningStatus() {
+        guard active, capturedPackets > 0 else { return }
+        status = macToolInFlight > 0 ? "Listening — Working on that." : "Listening."
+    }
+
+    private func acceptToolCall(_ toolCall: [String: Any]) {
+        guard let calls = toolCall["functionCalls"] as? [[String: Any]] else { return }
+        for call in calls {
+            guard let name = call["name"] as? String else { continue }
+            guard let callID = call["id"] as? String, !callID.isEmpty else {
+                log("Tool call had no id; it was not sent to the Mac")
+                continue
+            }
+            if name == MacPing.functionName {
+                dispatchMacPing(callID: callID)
+            } else {
+                dispatchRejectedTool(callID: callID, name: name)
+            }
+        }
+    }
+
+    private func dispatchMacPing(callID: String) {
+        guard handledToolCalls.insert(callID).inserted else { return }
+        let generationAtCall = generation
+        let gateway = activeGateway
+        let requestKey = MacPing.requestKey(callID: callID)
+        macToolInFlight += 1
+        jobLine = "Working on that."
+        publishListeningStatus()
+        log("Mac ping accepted; voice stays live")
+        Task { [weak self] in
+            guard let self else { return }
+            let outcome = await self.performMacPing(gateway: gateway, requestKey: requestKey)
+            guard self.generation == generationAtCall else { return }
+            self.macToolInFlight = max(0, self.macToolInFlight - 1)
+            self.jobLine = outcome.line
+            self.publishListeningStatus()
+            self.log(outcome.logLine)
+            guard self.active, let sender = self.sender else { return }
+            do {
+                try await sender.send([
+                    "toolResponse": [
+                        "functionResponses": [[
+                            "id": callID,
+                            "name": MacPing.functionName,
+                            "response": outcome.response,
+                        ]],
+                    ],
+                ])
+            } catch {
+                self.log("Mac ping result stayed on screen; it could not be sent back to the voice session")
+            }
+        }
+    }
+
+    private func dispatchRejectedTool(callID: String, name: String) {
+        guard handledToolCalls.insert(callID).inserted else { return }
+        let generationAtCall = generation
+        log("Rejected tool \(name); it was not sent to the Mac")
+        Task { [weak self] in
+            guard let self, self.generation == generationAtCall, self.active, let sender = self.sender else { return }
+            try? await sender.send([
+                "toolResponse": [
+                    "functionResponses": [[
+                        "id": callID,
+                        "name": name,
+                        "response": ["error": "That tool is outside this demo."],
+                    ]],
+                ],
+            ])
+        }
+    }
+
+    private func performMacPing(gateway: GatewayEndpoint?, requestKey: String) async -> (line: String, logLine: String, response: [String: Any]) {
+        guard let gateway else {
+            return (
+                "I can't reach your Mac right now.",
+                "Mac ping skipped; gateway was not configured",
+                ["status": "unavailable", "error": "Mac gateway is not configured"]
+            )
+        }
+        do {
+            let job = try await gateway.runPing(requestKey: requestKey)
+            return (describe(job), "Mac ping status=\(job.status) executionCount=\(job.executionCount)", toolPayload(job))
+        } catch let error as GatewayError {
+            let line: String
+            switch error {
+            case .unreachable:
+                line = "I can't reach your Mac right now."
+            case .unauthorized:
+                line = "Mac ping failed: the gateway bearer was rejected."
+            default:
+                line = "Mac ping failed. Nothing was marked done."
+            }
+            return (line, "Mac ping failed without a job result", ["status": "failed", "error": line])
+        } catch {
+            return (
+                "Mac ping failed. Nothing was marked done.",
+                "Mac ping failed without a job result",
+                ["status": "failed", "error": "Mac ping failed"]
+            )
+        }
+    }
+
+    private func describe(_ job: GatewayJob) -> String {
+        switch job.status {
+        case "completed":
+            return "Mac ping finished. \(job.resultLine) Ran \(job.executionCount) time."
+        case "failed":
+            return "Mac ping failed: \(job.error ?? "unknown"). Nothing was marked done."
+        case "cancelled":
+            return "Mac ping was cancelled."
+        case "interrupted":
+            return "Mac ping was interrupted on the Mac and was not run again."
+        default:
+            return "Mac ping is \(job.status)."
+        }
+    }
+
+    private func toolPayload(_ job: GatewayJob) -> [String: Any] {
+        var payload: [String: Any] = [
+            "status": job.status,
+            "executionCount": job.executionCount,
+        ]
+        if let result = job.result { payload["result"] = result }
+        if let error = job.error { payload["error"] = error }
+        if job.status == "completed" { payload["summary"] = job.resultLine }
+        return payload
+    }
+}
