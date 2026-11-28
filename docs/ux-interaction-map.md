@@ -8,14 +8,30 @@ Out of this playbook’s implementation scope: Messages sending, Peekaboo/GUI au
 
 ---
 
+## 0. How it should feel (product mental model)
+
+Product promise: put AirPods in, start once, then **just talk**. No typing credentials into the phone each turn. The Mac quietly mints short-lived Live credentials; the phone only holds an ephemeral session.
+
+What the user experiences:
+
+1. **Start** (one explicit gesture today — not Hey Siri replacement) → brief Connecting → Listening.
+2. Speak naturally. When the assistant talks, you can barge in; playback cuts; your new turn wins. Background Mac jobs keep running unless you explicitly cancel.
+3. Ask for something long (“build a small site…”): hear “Queued…” once, then keep chatting. Progress/results only when verified.
+4. Risky side effects: assistant enters **Awaiting confirmation**, reads back the exact action, waits for a clear yes/no.
+5. Drops and route changes: honest Offline/failure copy, then resume talking; reconnect **checks job status by ID** instead of blindly retrying side effects.
+
+**Prototype vs product session start:** today’s [CAR-3](/CAR/issues/CAR-3#document-findings) iPhone build still pastes a Mac-minted ephemeral token before Start. That is a **bootstrap constraint of the current client**, not the intended UX. Product Idle copy is “Ready when you are.” Token/helper language stays only in a developer footnote until the Mac gateway issues credentials automatically ([CAR-6](/CAR/issues/CAR-6)).
+
+---
+
 ## 1. Session states
 
 One primary state at a time. Show a short spoken or status-line label; keep pending jobs visible as a secondary strip when any exist.
 
 | State | User meaning | What is happening | Spoken / status copy |
 |---|---|---|---|
-| **Idle** | Session not started | No mic stream, no Live socket | “Ready when you are.” / “Paste a fresh session token, then Start.” |
-| **Connecting** | Starting up | Token auth, Live setup, audio graph settle | “Connecting…” |
+| **Idle** | Session not started | No mic stream, no Live socket | Product: “Ready when you are.” *(Prototype-only footnote: paste Mac-minted ephemeral token, then Start — not the product path.)* |
+| **Connecting** | Starting up | Credential + Live setup + audio graph settle | “Connecting…” |
 | **Listening** | Your turn | Mic uploading; model waiting for speech end | “Listening.” |
 | **Speaking** | Assistant’s turn | Model audio playing | “Speaking.” (or omit spoken label during playback) |
 | **Working** | Fast tool or job in flight | Mac gateway executing; conversation may continue | “Working on that.” + short job label |
@@ -30,7 +46,7 @@ Composite rule: **Listening** or **Speaking** can coexist with background jobs. 
 Idle → Connecting → Listening ⇄ Speaking
                  ↘ Working (fast tool) → Listening/Speaking
                  ↘ Awaiting confirmation → (yes) Working / (no) Listening
-Any live state → Offline (drop) → Idle or Connecting (manual restart)
+Any live state → Offline (drop) → Idle or Connecting (restart session)
 Stop / session limit → Idle
 ```
 
@@ -53,7 +69,7 @@ Grounded in [CAR-3](/CAR/issues/CAR-3#document-findings): server `interrupted` c
 | Behavior | UX rule | Copy |
 |---|---|---|
 | Recover locally when capture/playback can continue | Prefer silent or one-line recovery over full stop | “Switched to phone speaker.” |
-| If recovery fails | Stop with a clear reason; require fresh token + Start | “Audio route changed. Restart with a fresh token.” |
+| If recovery fails | Stop with a clear reason; user restarts session | Product: “Audio route changed. Tap to restart.” Prototype may still need a new ephemeral credential. |
 | Jobs on Mac | Leave running; do not assume cancel | On restart: “Your site build is still running.” |
 
 ### 2.3 Phone call / AVAudioSession interruption
@@ -74,7 +90,7 @@ Grounded in [CAR-3](/CAR/issues/CAR-3#document-findings): server `interrupted` c
 
 | Cause | UX rule | Copy |
 |---|---|---|
-| Live WebSocket fail / `goAway` / 8‑minute prototype limit | Stop voice; preserve Mac job truth | “Session ended. Mint a fresh token to talk again.” |
+| Live WebSocket fail / `goAway` / 8‑minute prototype limit | Stop voice; preserve Mac job truth | “Session ended. Start again when you want to talk.” |
 | Mac unreachable | Voice may still chat about non-Mac topics if Live is up; Mac tools go Offline | “I can’t reach your Mac, so I can’t run that yet.” |
 | Reconnect after drop | **Fetch job status by ID** — never blindly resubmit the same command | “You’re back. Build job `job_…` is still running.” / “…finished.” / “…failed.” |
 
@@ -159,14 +175,14 @@ Truthful, short, actionable. Prefer cause + next step. Never invent completion.
 
 | Situation | Copy |
 |---|---|
-| Missing / invalid session token | “Session token needed. Run the Mac helper, then paste its token here.” |
+| Missing / invalid session credential (prototype) | “Couldn’t start the voice session. Retry from the Mac helper.” Product path: silent remint on Mac, phone never shows a paste field. |
 | Mic permission denied | “Microphone permission denied. Enable it in Settings.” |
-| Live setup / quota / model reject | “Gemini rejected the session. Check Live access and try a fresh token.” |
-| Setup timeout | “Setup timed out. Check Live access and mint a fresh token.” |
-| Audio startup / route failure | “Audio didn’t start. Check AirPods or speaker, then restart with a fresh token.” |
+| Live setup / quota / model reject | “Voice service rejected the session. Check Live access and try again.” |
+| Setup timeout | “Setup timed out. Check Live access and try again.” |
+| Audio startup / route failure | “Audio didn’t start. Check AirPods or speaker, then restart.” |
 | Playback / capture local fault | “Stopped locally — audio path failed. Restart when ready.” |
-| Network / WebSocket fail | “Voice connection dropped. Restart with a fresh token.” |
-| Session time limit | “Eight-minute prototype limit. Mint a fresh token to restart.” |
+| Network / WebSocket fail | “Voice connection dropped. Restart when ready.” |
+| Session time limit | “Session limit reached. Start again when you want to continue.” (Prototype may still remint an ephemeral credential.) |
 | Mac offline / Tailscale down | “I can’t reach your Mac right now. Jobs already queued are preserved; new Mac actions will wait.” |
 | Mac asleep / locked (GUI-dependent) | “Your Mac needs to be awake and unlocked for that.” |
 | Job failed | “Job 12 failed: {short verified reason}. Want me to try again?” |
