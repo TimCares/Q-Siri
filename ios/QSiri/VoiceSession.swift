@@ -25,6 +25,20 @@ final class VoiceSession: ObservableObject {
     private var lastVoice: TimeInterval?
     private var awaitingFirstAudio = true
     private var turn = 0
+    private var diagnosticsTask: Task<Void, Never>?
+    private var capturedPackets = 0
+    private var uploadedBytes = 0
+    private var receivedMessages = 0
+    private var receivedAudioBytes = 0
+    private var playedChunks = 0
+    private var peakRMS: Float = 0
+    #if targetEnvironment(simulator)
+    let runtimeLabel = "Simulator — microphone comes from your Mac. Use a physical iPhone for device tests."
+    #else
+    let runtimeLabel = ProcessInfo.processInfo.isiOSAppOnMac
+        ? "iOS app running on Mac — use a physical iPhone for device tests."
+        : "Physical iOS device runtime"
+    #endif
 
     init() {
         let center = NotificationCenter.default
@@ -82,6 +96,7 @@ final class VoiceSession: ObservableObject {
 
     private func connect(credential: String, id: UUID) {
         status = "Connecting"
+        log(runtimeLabel)
         log("Session start model=\(model) iOS=\(UIDevice.current.systemVersion)")
         let url = URL(string: "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContentConstrained")!
         var request = URLRequest(url: url)
@@ -126,6 +141,7 @@ final class VoiceSession: ObservableObject {
     }
 
     private func handle(_ object: [String: Any], id: UUID, ws: URLSessionWebSocketTask) throws {
+        receivedMessages += 1
         if object["error"] != nil { stop("Gemini rejected session. Verify Live access/model/quota; no automatic retry."); return }
         if object["goAway"] != nil { stop("Server session expiring. Restart with a fresh token."); return }
         if object["setupComplete"] != nil, !ready {
@@ -133,18 +149,31 @@ final class VoiceSession: ObservableObject {
             let stream = try audio.start { [weak self] in
                 Task { @MainActor in
                     guard let self, self.active, self.generation == id else { return }
-                    self.stop("Microphone send backlog overflow; session stopped.")
+                    self.stop("Microphone conversion or send backlog failed; session stopped.")
                 }
             }
             ready = true
             route = audio.route
             status = "Live — listening and speaking"
             log("Setup accepted; \(route)")
+            log(audio.formatDescription)
+            diagnosticsTask = Task { [weak self] in
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(2))
+                    guard !Task.isCancelled, let self, self.active, self.generation == id else { return }
+                    let db = Int(20 * log10(max(self.peakRMS, 0.000001)))
+                    self.log("Audio: captured=\(self.capturedPackets) packets uploaded=\(self.uploadedBytes) bytes peak=\(db)dBFS received=\(self.receivedMessages) messages audio=\(self.receivedAudioBytes) bytes played=\(self.playedChunks) chunks")
+                    if self.capturedPackets == 0 { self.log("No converted microphone packets yet; check input device/permission and runtime") }
+                    self.peakRMS = 0
+                }
+            }
             sendTask = Task { [weak self] in
                 guard let self else { return }
                 do {
                     for await packet in stream {
                         guard !Task.isCancelled, self.active, self.generation == id else { break }
+                        self.capturedPackets += 1
+                        self.peakRMS = max(self.peakRMS, packet.rms)
                         if packet.voiced {
                             self.lastVoice = packet.capturedAt
                             self.speechEnd = nil
@@ -153,6 +182,7 @@ final class VoiceSession: ObservableObject {
                         }
                         try await self.send(["realtimeInput": ["audio": ["mimeType": "audio/pcm;rate=16000",
                                                                                       "data": packet.data.base64EncodedString()]]], over: ws)
+                        self.uploadedBytes += packet.data.count
                     }
                 } catch {
                     if self.active, self.generation == id { self.stop("Audio upload failed") }
@@ -176,13 +206,16 @@ final class VoiceSession: ObservableObject {
                 guard let inline = part["inlineData"] as? [String: Any],
                       let mime = inline["mimeType"] as? String, mime.hasPrefix("audio/pcm"),
                       let encoded = inline["data"] as? String, let data = Data(base64Encoded: encoded) else { continue }
+                receivedAudioBytes += data.count
                 let first = awaitingFirstAudio
                 awaitingFirstAudio = false
                 let end = speechEnd ?? lastVoice
                 if first { turn += 1 }
                 let turnNumber = turn
                 try audio.play(data) { [weak self] onset in
-                    guard let self, self.active, self.generation == id, first else { return }
+                    guard let self, self.active, self.generation == id else { return }
+                    self.playedChunks += 1
+                    guard first else { return }
                     if let end, onset >= end {
                         self.log("Turn \(turnNumber): local EOS → playback estimate \(Int((onset - end) * 1000)) ms")
                     } else { self.log("Turn \(turnNumber): no reliable local speech endpoint") }
@@ -209,11 +242,14 @@ final class VoiceSession: ObservableObject {
         receiveTask?.cancel(); receiveTask = nil
         sendTask?.cancel(); sendTask = nil
         deadline?.cancel(); deadline = nil
+        diagnosticsTask?.cancel(); diagnosticsTask = nil
         startupTimeout?.cancel(); startupTimeout = nil
         socket?.cancel(with: .normalClosure, reason: nil); socket = nil
         connection?.invalidateAndCancel(); connection = nil
         audio.stop()
         speechEnd = nil; lastVoice = nil; awaitingFirstAudio = true; turn = 0
+        capturedPackets = 0; uploadedBytes = 0; receivedMessages = 0
+        receivedAudioBytes = 0; playedChunks = 0; peakRMS = 0
         status = reason
         log(reason)
     }

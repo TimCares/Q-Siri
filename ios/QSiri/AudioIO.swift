@@ -4,6 +4,7 @@ struct MicPacket: Sendable {
     let data: Data
     let capturedAt: TimeInterval
     let voiced: Bool
+    let rms: Float
 }
 
 // The input tap owns its converter; the main actor owns engine lifecycle/playback.
@@ -21,6 +22,11 @@ final class AudioIO {
     var route: String {
         let s = AVAudioSession.sharedInstance()
         return "in: \(s.currentRoute.inputs.map(\.portName).joined(separator: ", ")) → out: \(s.currentRoute.outputs.map(\.portName).joined(separator: ", "))"
+    }
+
+    var formatDescription: String {
+        let format = engine.inputNode.outputFormat(forBus: 0)
+        return "capture=\(Int(format.sampleRate))Hz/\(format.channelCount)ch → PCM16/16000Hz/1ch; playback=24000Hz; engine=\(engine.isRunning)"
     }
 
     func start(onDrop: @escaping @Sendable () -> Void) throws -> AsyncStream<MicPacket> {
@@ -61,8 +67,9 @@ final class AudioIO {
                 var sample = Int16(value * 32767).littleEndian
                 withUnsafeBytes(of: &sample) { pcm.append(contentsOf: $0) }
             }
+            let rms = sqrt(energy / Float(converted.frameLength))
             let packet = MicPacket(data: pcm, capturedAt: ProcessInfo.processInfo.systemUptime,
-                                   voiced: sqrt(energy / Float(converted.frameLength)) > 0.015)
+                                   voiced: rms > 0.015, rms: rms)
             if case .dropped = continuation.yield(packet) { onDrop() }
         }
         tapped = true

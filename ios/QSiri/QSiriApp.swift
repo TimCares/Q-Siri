@@ -7,6 +7,7 @@ struct QSiriApp: App {
         WindowGroup {
             Form {
                 Section("Q-Siri voice prototype") {
+                    Text(session.runtimeLabel).font(.caption)
                     Text(session.status)
                     Text(session.route).font(.caption)
                     TextField("Live model", text: $session.model)
