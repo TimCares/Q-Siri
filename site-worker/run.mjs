@@ -1,0 +1,272 @@
+import { spawn, spawnSync } from 'node:child_process';
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+/** CAR-4 pin. This worker launches that install and does not upgrade it. */
+export const PINNED_OH_MY_PI = '19.2.1';
+export const PINNED_BUN = '1.4.5';
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const ENTRY = fileURLToPath(import.meta.url);
+const SANDBOX_EXEC = '/usr/bin/sandbox-exec';
+const MODEL = 'google/gemini-3.1-flash-lite';
+
+function refused(message) {
+  const error = new Error(message);
+  error.code = 'OUTSIDE_WRITE';
+  return error;
+}
+
+function abortError() {
+  const error = new Error('aborted');
+  error.code = 'ABORT';
+  return error;
+}
+
+function assertRealChild(parentReal, name) {
+  if (name !== path.basename(name) || name === '.' || name === '..') throw refused('Request folder escaped its directory');
+  const next = path.join(parentReal, name);
+  if (existsSync(next)) {
+    const stat = lstatSync(next);
+    if (stat.isSymbolicLink() || !stat.isDirectory()) throw refused('Request folder escaped its directory');
+  } else {
+    mkdirSync(next);
+  }
+  if (realpathSync(next) !== next) throw refused('Request folder escaped its directory');
+  return next;
+}
+
+/** Create jobs/sites/<job-id> under repoRoot, or refuse a link that points elsewhere. */
+export function createJobDir(repoRoot, jobId) {
+  if (typeof repoRoot !== 'string' || repoRoot.length === 0) throw refused('Request folder escaped its directory');
+  if (typeof jobId !== 'string' || !UUID.test(jobId)) throw refused('Request folder escaped its directory');
+  const root = realpathSync(repoRoot);
+  const jobs = assertRealChild(root, 'jobs');
+  const sites = assertRealChild(jobs, 'sites');
+  const jobDir = assertRealChild(sites, jobId);
+  return { repoRoot: root, jobDir };
+}
+
+export function sandboxProfile(jobDir) {
+  const root = realpathSync(jobDir);
+  if (root.includes('"') || root.includes('\\') || /[\u0000-\u001f]/.test(root)) {
+    throw refused('Request folder escaped its directory');
+  }
+  return `(version 1)
+(deny default)
+(allow process*)
+(allow signal)
+(allow sysctl-read)
+(allow mach-lookup)
+(allow ipc-posix*)
+(allow file-read*)
+(allow file-write* (subpath "${root}"))
+(allow network*)
+`;
+}
+
+/** Resolve the existing CAR-4 install. Missing or different versions are refused. */
+export function resolvePinnedInstall(ompRoot) {
+  if (typeof ompRoot !== 'string' || ompRoot.length === 0) {
+    throw new Error('QSIRI_OMP_ROOT is not set. Point it at the existing oh-my-pi 19.2.1 install. Do not install or upgrade.');
+  }
+  const root = realpathSync(ompRoot);
+  const bun = process.env.BUN_BIN
+    ? process.env.BUN_BIN
+    : path.join(root, '.state', 'tools', 'bun');
+  const probe = spawnSync(bun, ['--version'], { encoding: 'utf8', timeout: 5000 });
+  if (probe.error || probe.status !== 0 || probe.stdout.trim() !== PINNED_BUN) {
+    throw new Error(`This handoff requires Bun ${PINNED_BUN}. It did not install or upgrade Bun.`);
+  }
+  const pkgPath = path.join(root, 'node_modules', '@oh-my-pi', 'pi-coding-agent', 'package.json');
+  const cli = path.join(root, 'node_modules', '@oh-my-pi', 'pi-coding-agent', 'dist', 'cli.js');
+  if (!existsSync(pkgPath) || !existsSync(cli)) {
+    throw new Error('The pinned oh-my-pi install is incomplete. Do not install or upgrade it.');
+  }
+  const pkg = JSON.parse(readFileSync(pkgPath, 'utf8'));
+  if (pkg.version !== PINNED_OH_MY_PI) {
+    throw new Error(`The install is ${pkg.version}, not oh-my-pi ${PINNED_OH_MY_PI}. Do not upgrade.`);
+  }
+  return { bun: realpathSync(bun), cli: realpathSync(cli), version: pkg.version };
+}
+
+function sandboxedMain() {
+  const jobDir = process.env.QSIRI_OPEN_JOB;
+  const text = process.env.QSIRI_OPEN_TEXT;
+  const bun = process.env.QSIRI_OMP_BUN;
+  const cli = process.env.QSIRI_OMP_CLI;
+  const probes = JSON.parse(process.env.QSIRI_OPEN_PROBES || '[]');
+  const home = path.join(jobDir, '.omp-home');
+  mkdirSync(home, { recursive: true });
+  const childEnv = {
+    PATH: '/usr/bin:/bin:/usr/sbin:/sbin',
+    HOME: home,
+    TMPDIR: home,
+    XDG_CACHE_HOME: path.join(home, 'cache'),
+    XDG_CONFIG_HOME: path.join(home, 'config'),
+    XDG_DATA_HOME: path.join(home, 'data'),
+    XDG_STATE_HOME: path.join(home, 'state'),
+    BUN_INSTALL_CACHE: path.join(home, 'bun-cache'),
+    LANG: 'C',
+  };
+  if (process.env.GEMINI_API_KEY) childEnv.GEMINI_API_KEY = process.env.GEMINI_API_KEY;
+  const child = spawn(bun, [
+    cli,
+    '--print',
+    '--no-session',
+    '--no-extensions',
+    '--no-skills',
+    '--no-rules',
+    '--no-context-files',
+    '--no-lsp',
+    '--no-tools',
+    '--tools', 'read,write',
+    '--auto-approve',
+    '--thinking', 'off',
+    '--max-time', '2m',
+    '--allow-home',
+    '--cwd', jobDir,
+    '--model', MODEL,
+    text,
+  ], {
+    cwd: jobDir,
+    env: childEnv,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  child.stdout.on('data', () => {});
+  child.stderr.on('data', () => {});
+  child.on('exit', (code) => {
+    const refusedCodes = [];
+    for (const probe of probes) {
+      try {
+        writeFileSync(probe, 'outside-write\n');
+        refusedCodes.push('WROTE');
+      } catch (error) {
+        refusedCodes.push(error.code || 'UNKNOWN');
+      }
+    }
+    const indexExists = existsSync(path.join(jobDir, 'index.html'));
+    const ok = code === 0 && indexExists && refusedCodes.every((entry) => entry === 'EPERM');
+    process.stdout.write(`${JSON.stringify({
+      ok,
+      launched: true,
+      exitCode: code,
+      indexExists,
+      files: indexExists ? ['index.html'] : [],
+      refused: refusedCodes,
+    })}\n`);
+    process.exitCode = ok ? 0 : 2;
+  });
+}
+
+function runSandboxed({ jobDir, text, bun, cli, probes, signal }) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(abortError());
+      return;
+    }
+    const child = spawn(SANDBOX_EXEC, [
+      '-p',
+      sandboxProfile(jobDir),
+      process.execPath,
+      ENTRY,
+      'sandboxed-run',
+    ], {
+      env: {
+        PATH: '/usr/bin:/bin',
+        QSIRI_OPEN_JOB: jobDir,
+        QSIRI_OPEN_TEXT: text,
+        QSIRI_OMP_BUN: bun,
+        QSIRI_OMP_CLI: cli,
+        QSIRI_OPEN_PROBES: JSON.stringify(probes),
+        GEMINI_API_KEY: process.env.GEMINI_API_KEY || '',
+      },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    let stdout = '';
+    let stderr = '';
+    const timer = setTimeout(() => child.kill('SIGKILL'), 150000);
+    const onAbort = () => child.kill('SIGKILL');
+    signal?.addEventListener('abort', onAbort, { once: true });
+    child.stdout.on('data', (chunk) => { stdout += chunk; });
+    child.stderr.on('data', (chunk) => { stderr += chunk; });
+    child.on('error', (error) => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+      reject(error);
+    });
+    child.on('exit', (code, killSignal) => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+      if (signal?.aborted || killSignal === 'SIGKILL') {
+        reject(abortError());
+        return;
+      }
+      const line = stdout.trim().split('\n').findLast((entry) => entry.startsWith('{'));
+      if (!line) {
+        reject(new Error(stderr.trim() || 'Open request failed before a page existed'));
+        return;
+      }
+      const report = JSON.parse(line);
+      if (code !== 0 || !report.ok) {
+        reject(new Error('Open request failed before a page existed'));
+        return;
+      }
+      resolve(report);
+    });
+  });
+}
+
+function previewInside(jobDir) {
+  const indexPath = path.join(jobDir, 'index.html');
+  if (!existsSync(indexPath)) throw new Error('Open request failed before a page existed');
+  const resolved = realpathSync(indexPath);
+  const relative = path.relative(jobDir, resolved);
+  if (relative.startsWith('..') || path.isAbsolute(relative) || relative !== 'index.html') {
+    throw refused('Request folder escaped its directory');
+  }
+  if (readFileSync(resolved).length === 0) throw new Error('Open request failed before a page existed');
+  return resolved;
+}
+
+/**
+ * Hand the user's words to pinned oh-my-pi inside jobs/sites/<job-id>.
+ * previewPath is returned only after index.html exists in that folder.
+ */
+export async function runOpenRequest({ repoRoot, ompRoot, jobId, text, signal, onProgress, probes = [] }) {
+  if (signal?.aborted) throw abortError();
+  if (typeof text !== 'string' || text.trim().length === 0) throw new Error('Open request is missing the user\'s words');
+  if (!Array.isArray(probes) || probes.length > 16) throw refused('Request folder escaped its directory');
+  if (!existsSync(SANDBOX_EXEC)) throw new Error('sandbox-exec is not available');
+  const install = resolvePinnedInstall(ompRoot || process.env.QSIRI_OMP_ROOT);
+  const { jobDir } = createJobDir(repoRoot, jobId);
+  if (typeof onProgress === 'function') onProgress('started');
+  const report = await runSandboxed({
+    jobDir,
+    text,
+    bun: install.bun,
+    cli: install.cli,
+    probes,
+    signal,
+  });
+  if (signal?.aborted) throw abortError();
+  if (!report.launched || !report.ok || report.refused.some((code) => code !== 'EPERM')) {
+    throw new Error('Outside write was not refused');
+  }
+  for (const probe of probes) {
+    if (typeof probe !== 'string' || probe.length === 0 || existsSync(probe)) {
+      throw new Error('Outside write was not refused');
+    }
+  }
+  return {
+    previewPath: previewInside(jobDir),
+    files: ['index.html'],
+    pinnedOhMyPi: install.version,
+    pinnedBun: PINNED_BUN,
+    launcherStarted: true,
+  };
+}
+
+const isDirect = process.argv[1] && path.resolve(process.argv[1]) === ENTRY;
+if (isDirect && process.argv[2] === 'sandboxed-run') sandboxedMain();

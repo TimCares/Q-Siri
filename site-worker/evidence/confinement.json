@@ -1,0 +1,22 @@
+{
+  "kind": "MACOS_SANDBOX_EXEC_WRITE_JAIL",
+  "pinnedOhMyPi": "19.2.1",
+  "pinnedBun": "1.4.5",
+  "writer": "stand-in for the pinned launcher",
+  "ohMyPiLaunched": false,
+  "filesInside": [
+    "index.html"
+  ],
+  "previewRelative": "jobs/sites/<job-id>/index.html",
+  "outsideRefused": [
+    "repo-root",
+    "ios",
+    "mac-gateway",
+    "experiments/omp-runtime",
+    "sibling-job",
+    "home",
+    "symlink"
+  ],
+  "outsideCode": "EPERM",
+  "outsideGainedFile": false
+}

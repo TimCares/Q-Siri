@@ -1,0 +1,15 @@
+{
+  "kind": "OH_MY_PI_OPEN_REQUEST",
+  "pinnedOhMyPi": "19.2.1",
+  "pinnedBun": "1.4.5",
+  "ohMyPiLaunched": true,
+  "pageWrittenBy": "oh-my-pi",
+  "previewRelative": "jobs/sites/<job-id>/index.html",
+  "indexBytes": 152,
+  "indexSha256": "295e2a2a49bb4dd6a57f99526c636375ce4005e29ea07b8b38ae9341ebc05f1d",
+  "looksLikeHtml": true,
+  "outsideGainedFile": false,
+  "symlinkStillLink": true,
+  "spokenOnPhone": "untested",
+  "published": false
+}

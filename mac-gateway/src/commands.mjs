@@ -108,6 +108,18 @@ export function parseCommand(command, rawArgs, context = {}) {
   if (/^messages(\.|$)/i.test(command)) {
     throw httpError(400, 'That Messages command is not enabled');
   }
+  if (command === 'open.request') {
+    const requests = context.requests;
+    if (!requests) throw httpError(400, 'Open requests are not enabled');
+    const args = requests.prepare(rawArgs ?? {});
+    return {
+      command,
+      args,
+      run(prepared, signal, progress, meta) {
+        return requests.run(prepared, signal, progress, meta);
+      },
+    };
+  }
   const spec = COMMANDS[command];
   if (!spec) throw httpError(400, 'Unknown command');
   return { command, args: spec.validate(rawArgs ?? {}), run: spec.run };
