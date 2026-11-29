@@ -54,6 +54,7 @@ final class VoiceSession: ObservableObject {
     private var turn = 0
     private var diagnosticsTask: Task<Void, Never>?
     private var retriedInitialGraph = false
+    private var recoveringRoute = false
     private var settlingAudio = false
     private var capturedPackets = 0
     private var uploadedBytes = 0
@@ -117,7 +118,11 @@ final class VoiceSession: ObservableObject {
                             self.log("Route settled during startup: \(currentRoute)")
                             return
                         }
-                        self.stop("Audio event: \(event). Check route and restart with a fresh token.")
+                        if self.recoveringRoute {
+                            self.log("Route still settling after recovery: \(currentRoute)")
+                            return
+                        }
+                        self.recoverMidSessionRouteChange(id: self.generation)
                         return
                     }
                     self.route = currentRoute
@@ -322,32 +327,7 @@ final class VoiceSession: ObservableObject {
                     self.peakRMS = 0
                 }
             }
-            sendTask = Task { [weak self] in
-                guard let self else { return }
-                do {
-                    for await packet in stream {
-                        guard !Task.isCancelled, self.active, self.generation == id else { break }
-                        self.capturedPackets += 1
-                        self.peakRMS = max(self.peakRMS, packet.rms)
-                        if packet.voiced {
-                            self.lastVoice = packet.capturedAt
-                            self.speechEnd = nil
-                        } else if let last = self.lastVoice, packet.capturedAt - last > 0.3 {
-                            self.speechEnd = last
-                        }
-                        try await self.sender?.send(["realtimeInput": ["audio": ["mimeType": "audio/pcm;rate=16000",
-                                                                                      "data": packet.data.base64EncodedString()]]])
-                        self.uploadedBytes += packet.data.count
-                        if self.capturedPackets == 1 {
-                            self.settlingAudio = false
-                            self.publishListeningStatus()
-                            self.log("First microphone packet uploaded")
-                        }
-                    }
-                } catch {
-                    if self.active, self.generation == id { self.stop("Audio upload failed") }
-                }
-            }
+            beginMicUpload(stream: stream, id: id)
             deadline = Task { [weak self] in
                 try? await Task.sleep(for: .seconds(480))
                 guard !Task.isCancelled, let self, self.generation == id else { return }
@@ -400,6 +380,64 @@ final class VoiceSession: ObservableObject {
             lastVoice = nil
             flushTranscripts()
             log("Model turn complete")
+        }
+    }
+
+    private func beginMicUpload(stream: AsyncStream<MicPacket>, id: UUID) {
+        sendTask?.cancel()
+        sendTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                for await packet in stream {
+                    guard !Task.isCancelled, self.active, self.generation == id else { break }
+                    self.capturedPackets += 1
+                    self.peakRMS = max(self.peakRMS, packet.rms)
+                    if packet.voiced {
+                        self.lastVoice = packet.capturedAt
+                        self.speechEnd = nil
+                    } else if let last = self.lastVoice, packet.capturedAt - last > 0.3 {
+                        self.speechEnd = last
+                    }
+                    try await self.sender?.send(["realtimeInput": ["audio": ["mimeType": "audio/pcm;rate=16000",
+                                                                              "data": packet.data.base64EncodedString()]]])
+                    self.uploadedBytes += packet.data.count
+                    if self.capturedPackets == 1 {
+                        self.settlingAudio = false
+                        self.publishListeningStatus()
+                        self.log("First microphone packet uploaded")
+                    }
+                }
+            } catch {
+                if self.active, self.generation == id { self.stop("Audio upload failed") }
+            }
+        }
+    }
+
+    // Keep the Live socket. Rebuild local capture and playback when AirPods
+    // disconnect or the speaker changes after startup.
+    private func recoverMidSessionRouteChange(id: UUID) {
+        guard active, ready, generation == id, !recoveringRoute else { return }
+        recoveringRoute = true
+        log("Route changed mid-session: \(audio.route) — rebuilding capture/playback")
+        status = "Listening — recovering audio route"
+        do {
+            let stream = try audio.migrateToCurrentRoute { [weak self] in
+                Task { @MainActor in
+                    guard let self, self.active, self.generation == id else { return }
+                    self.stop("Microphone conversion or send backlog failed after route change.")
+                }
+            }
+            route = audio.route
+            retriedInitialGraph = true
+            awaitingFirstAudio = true
+            recoveringRoute = false
+            log("Audio path recovered after route change; \(route)")
+            log(audio.formatDescription)
+            publishListeningStatus()
+            beginMicUpload(stream: stream, id: id)
+        } catch {
+            recoveringRoute = false
+            stop("Route change recovery failed. Restart with a fresh token.")
         }
     }
 
@@ -459,6 +497,7 @@ final class VoiceSession: ObservableObject {
         audio.stop()
         speechEnd = nil; lastVoice = nil; awaitingFirstAudio = true; turn = 0
         retriedInitialGraph = false
+        recoveringRoute = false
         settlingAudio = false
         capturedPackets = 0; uploadedBytes = 0; receivedMessages = 0
         receivedAudioBytes = 0; playedChunks = 0; peakRMS = 0
