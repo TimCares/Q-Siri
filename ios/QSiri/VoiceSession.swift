@@ -6,13 +6,15 @@ import UIKit
 @MainActor
 final class VoiceSession: ObservableObject {
     private static let systemInstructions = """
-    You are Q-Siri on Tim's iPhone. You have three Mac tools: mac_ping, send_imessage, and open_request.
+    You are Q-Siri on Tim's iPhone. You have four Mac tools: mac_ping, current_weather, send_imessage, and open_request.
 
     mac_ping pings the Mac gateway and returns that gateway's real job status, result, and executionCount. When the user asks you to ping the Mac or check that the Mac gateway is up, call mac_ping. Say only what the tool result contains. Never claim the Mac answered if the tool failed, is unreachable, or is still running.
 
+    current_weather asks the Mac for the current weather in one place. When the user asks about the weather now, call current_weather once with the place they named. If they did not name a place, ask which city. Do not guess one. Say only the temperature, condition, wind, and humidity in the tool result. If the result says it failed, is still running, or the Mac is unreachable, say that and do not describe any weather. You have no forecast; say so if asked.
+
     send_imessage asks the Mac to send one iMessage. Ask for one recipient and the exact text when either is missing. The recipient is the phone number or email the user says. Do not invent either. Repeat that recipient and that exact text, then wait. Call send_imessage only after the user says yes to that same recipient and that same text. Call it once. If the result says Messages accepted the request, say that. Do not say the other person received it. If the result says the test contact is not named, or the recipient was refused, say that and stop. Do not call the tool again for that request. The same yes must not send twice. A different message needs its own recipient, text, repeat, and yes.
 
-    open_request hands the user's own words to the Mac as one open-ended request. When the user asks for something that is not a ping and not a confirmed iMessage, call open_request once with those words. Tell them it has started and keep the conversation going. Say a local file path only when the tool result includes previewPath. If there is no previewPath, say there is no file yet. Do not invent a URL.
+    open_request hands the user's own words to the Mac as one open-ended request. When the user asks for something that is not a ping, not the weather, and not a confirmed iMessage, call open_request once with those words. Tell them it has started and keep the conversation going. Say a local file path only when the tool result includes previewPath. If there is no previewPath, say there is no file yet. Do not invent a URL.
 
     Do not read messages, open chats, or run any other command.
     """
@@ -467,6 +469,20 @@ final class VoiceSession: ObservableObject {
                             ],
                         ],
                         [
+                            "name": CurrentWeather.functionName,
+                            "description": "Get the current weather for one place from the Mac. Returns the real job status and, when completed, location, temperatureC, temperatureF, condition, windKmph, and humidity.",
+                            "parameters": [
+                                "type": "OBJECT",
+                                "properties": [
+                                    "location": [
+                                        "type": "STRING",
+                                        "description": "The city or place the user named.",
+                                    ],
+                                ],
+                                "required": ["location"],
+                            ],
+                        ],
+                        [
                             "name": SendIMessage.functionName,
                             "description": "Send one iMessage after the user has heard the recipient and the exact text and said yes. Call it once. accepted means Messages took the request. It does not mean the other person received it.",
                             "parameters": [
@@ -519,6 +535,8 @@ final class VoiceSession: ObservableObject {
             }
             if name == MacPing.functionName {
                 dispatchMacPing(callID: callID)
+            } else if name == CurrentWeather.functionName {
+                dispatchWeather(callID: callID, args: call["args"] as? [String: Any] ?? [:])
             } else if name == SendIMessage.functionName {
                 dispatchSend(callID: callID, args: call["args"] as? [String: Any] ?? [:])
             } else if name == OpenRequest.functionName {
@@ -559,6 +577,61 @@ final class VoiceSession: ObservableObject {
                 ])
             } catch {
                 self.log("Mac ping result stayed on screen; it could not be sent back to the voice session")
+            }
+        }
+    }
+
+    private func dispatchWeather(callID: String, args: [String: Any]) {
+        guard handledToolCalls.insert(callID).inserted else { return }
+        let generationAtCall = generation
+        let location = (args["location"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if location.isEmpty {
+            log("Weather request had no place; it was not sent to the Mac")
+            let response: [String: Any] = [
+                "status": "refused",
+                "error": "Ask which city. No weather was looked up.",
+            ]
+            Task { [weak self] in
+                guard let self, self.generation == generationAtCall, self.active, let sender = self.sender else { return }
+                try? await sender.send([
+                    "toolResponse": [
+                        "functionResponses": [[
+                            "id": callID,
+                            "name": CurrentWeather.functionName,
+                            "response": response,
+                        ]],
+                    ],
+                ])
+            }
+            return
+        }
+        let gateway = activeGateway
+        let requestKey = CurrentWeather.requestKey(callID: callID)
+        macToolInFlight += 1
+        jobLine = "Working on that."
+        publishListeningStatus()
+        log("Weather request accepted; voice stays live")
+        Task { [weak self] in
+            guard let self else { return }
+            let outcome = await self.performWeather(gateway: gateway, requestKey: requestKey, location: location)
+            guard self.generation == generationAtCall else { return }
+            self.macToolInFlight = max(0, self.macToolInFlight - 1)
+            self.jobLine = outcome.line
+            self.publishListeningStatus()
+            self.log(outcome.logLine)
+            guard self.active, let sender = self.sender else { return }
+            do {
+                try await sender.send([
+                    "toolResponse": [
+                        "functionResponses": [[
+                            "id": callID,
+                            "name": CurrentWeather.functionName,
+                            "response": outcome.response,
+                        ]],
+                    ],
+                ])
+            } catch {
+                self.log("Weather result stayed on screen; it could not be sent back to the voice session")
             }
         }
     }
@@ -722,6 +795,65 @@ final class VoiceSession: ObservableObject {
                 "Mac ping failed without a job result",
                 ["status": "failed", "error": "Mac ping failed"]
             )
+        }
+    }
+
+    private func performWeather(
+        gateway: GatewayEndpoint?,
+        requestKey: String,
+        location: String
+    ) async -> (line: String, logLine: String, response: [String: Any]) {
+        guard let gateway else {
+            return (
+                "I can't reach your Mac right now. No weather.",
+                "Weather skipped; gateway was not configured",
+                ["status": "unavailable", "error": "Mac gateway is not configured"]
+            )
+        }
+        do {
+            let job = try await gateway.runWeather(requestKey: requestKey, location: location)
+            let line = describeWeather(job)
+            var response = toolPayload(job)
+            response["summary"] = line
+            return (line, "Weather status=\(job.status) executionCount=\(job.executionCount)", response)
+        } catch let error as GatewayError {
+            let line: String
+            switch error {
+            case .unreachable:
+                line = "I can't reach your Mac right now. No weather."
+            case .unauthorized:
+                line = "The Mac refused the gateway bearer. No weather."
+            default:
+                line = "The weather lookup failed. No weather."
+            }
+            return (line, "Weather failed without a job result", ["status": "failed", "error": line])
+        } catch {
+            let line = "The weather lookup failed. No weather."
+            return (line, "Weather failed without a job result", ["status": "failed", "error": line])
+        }
+    }
+
+    private func describeWeather(_ job: GatewayJob) -> String {
+        switch job.status {
+        case "completed":
+            guard let object = job.result as? [String: Any],
+                  let place = object["location"] as? String,
+                  let celsius = object["temperatureC"] as? String,
+                  let condition = object["condition"] as? String else {
+                return "The Mac answered without weather data. No weather."
+            }
+            var line = "\(place): \(celsius)°C, \(condition)"
+            if let wind = object["windKmph"] as? String { line += ", wind \(wind) km/h" }
+            if let humidity = object["humidity"] as? String { line += ", humidity \(humidity)%" }
+            return line + "."
+        case "failed":
+            return "The weather lookup failed on the Mac. No weather."
+        case "cancelled":
+            return "The weather lookup was cancelled. No weather."
+        case "interrupted":
+            return "The weather lookup was interrupted on the Mac and was not run again. No weather."
+        default:
+            return "The weather lookup is \(job.status). No weather yet."
         }
     }
 
