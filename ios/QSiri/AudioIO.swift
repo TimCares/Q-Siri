@@ -21,6 +21,17 @@ final class AudioIO {
     private var playbackGeneration = UUID()
     private let output = AVAudioFormat(commonFormat: .pcmFormatFloat32,
                                       sampleRate: 24_000, channels: 1, interleaved: false)!
+    private var configurationObserver: NSObjectProtocol?
+    /// Called on the main actor when the engine's hardware formats change under it.
+    var onConfigurationChange: (() -> Void)?
+
+    init() {
+        configurationObserver = NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor in self?.onConfigurationChange?() }
+        }
+    }
 
     var route: String {
         let s = AVAudioSession.sharedInstance()
@@ -33,6 +44,42 @@ final class AudioIO {
     var formatDescription: String {
         let format = engine.inputNode.outputFormat(forBus: 0)
         return "capture=\(Int(format.sampleRate))Hz/\(format.channelCount)ch → PCM16/16000Hz/1ch; playback=24000Hz; engine=\(engine.isRunning) player=\(player.isPlaying)"
+    }
+
+    var hardwareDescription: String {
+        let session = AVAudioSession.sharedInstance()
+        let port = session.currentRoute.inputs.first?.portType.rawValue ?? "none"
+        let hardware = engine.inputNode.inputFormat(forBus: 0)
+        return "hardware=\(Int(session.sampleRate))Hz input=\(port) inputNode=\(Int(hardware.sampleRate))Hz/\(hardware.channelCount)ch io=\(Int(session.ioBufferDuration * 1000))ms"
+    }
+
+    /// Bluetooth HFP can switch the hardware rate after the tap and converter were built.
+    /// The engine may keep running at the old rate, so capture turns to noise the model
+    /// cannot hear. Nil while the tap still matches the hardware.
+    var captureMismatch: String? {
+        guard tapped, let captureFormat, engine.isRunning else { return nil }
+        let current = engine.inputNode.outputFormat(forBus: 0)
+        if current.sampleRate != captureFormat.sampleRate || current.channelCount != captureFormat.channelCount {
+            return "capture \(Int(captureFormat.sampleRate))Hz/\(captureFormat.channelCount)ch, input now \(Int(current.sampleRate))Hz/\(current.channelCount)ch"
+        }
+        let hardware = AVAudioSession.sharedInstance().sampleRate
+        if hardware > 0, abs(hardware - captureFormat.sampleRate) > 1 {
+            return "capture \(Int(captureFormat.sampleRate))Hz, hardware \(Int(hardware))Hz"
+        }
+        return nil
+    }
+
+    /// True once the input node reports the same rate as the active hardware.
+    var inputMatchesHardware: Bool {
+        let hardware = AVAudioSession.sharedInstance().sampleRate
+        let input = engine.inputNode.outputFormat(forBus: 0)
+        return hardware > 0 && input.sampleRate > 0 && abs(hardware - input.sampleRate) <= 1
+    }
+
+    /// Activating before the Live socket opens lets AirPods finish switching to the
+    /// headset microphone while the token and setup are still in flight.
+    func prepareSession() throws {
+        try activateSession()
     }
 
     func start(onDrop: @escaping @Sendable () -> Void) throws -> AsyncStream<MicPacket> {
