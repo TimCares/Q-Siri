@@ -47,7 +47,8 @@ function alive(pid) {
 /**
  * Durable job ledger.
  * Intent is committed before a worker starts. A restart marks leftover
- * queued, running, and cancelling rows interrupted and does not replay them.
+ * running and cancelling rows interrupted and does not start them again.
+ * Queued rows stay queued. Finished rows stay finished.
  * A live owner pid refuses a second gateway on the same directory.
  * Pid reuse can refuse startup; that conservative false refusal is accepted.
  */
@@ -108,16 +109,16 @@ export function openLedger(stateDir, { maxRunning = 2, maxQueued = 4 } = {}) {
       db.prepare('INSERT OR REPLACE INTO owner (id, pid) VALUES (1, ?)').run(process.pid);
       const now = Date.now();
       const stale = db.prepare(
-        "SELECT id FROM jobs WHERE status IN ('queued', 'running', 'cancelling')",
+        "SELECT id FROM jobs WHERE status IN ('running', 'cancelling')",
       ).all();
       const mark = db.prepare(
-        "UPDATE jobs SET status = 'interrupted', error = ?, updated_at = ? WHERE id = ? AND status IN ('queued', 'running', 'cancelling')",
+        "UPDATE jobs SET status = 'interrupted', error = ?, updated_at = ? WHERE id = ? AND status IN ('running', 'cancelling')",
       );
       const event = db.prepare(
         'INSERT INTO events (job_id, status, progress, at) VALUES (?, ?, NULL, ?)',
       );
       for (const row of stale) {
-        mark.run('Gateway restarted; work was not replayed', now, row.id);
+        mark.run('Gateway restarted; the job was not run again', now, row.id);
         event.run(row.id, 'interrupted', now);
       }
     });

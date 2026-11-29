@@ -67,3 +67,18 @@ The Weather tool adapter is fully implemented and tested. It can be invoked via 
 
 ### Install
 Set `QSIRI_HINDSIGHT_URL` to the Hindsight base URL, for example `http://localhost:8888`. The bank path is `/v1/default/banks/qsiri`.
+
+## CAR-33 findings
+
+### Verdict
+**Go** for a gateway process restart. A job left `running` or `cancelling` becomes `interrupted`. Its `executionCount` stays the same, its worker is not started again, and its job folder stays. A job that was `queued` can run once after that. A finished job stays finished.
+
+**No-go** for treating this as a phone check. It was not run on a phone, and it was not run with a live model.
+
+### What passed
+- `node --test mac-gateway/test-restart.mjs` restarts the ledger with a leftover running open request. That job becomes `interrupted` with `executionCount` 1. A queued `test.ping` then completes once. A cancelling weather row becomes `interrupted` and does not call the weather service. A finished ping stays finished. The job folder and its note stay, and no file is added.
+- The phone's next read of that job id is `interrupted`. The spoken line remains `The request was interrupted on the Mac and was not run again. No file path.` The check does not submit the words again.
+- `node --test mac-gateway/test-*.mjs site-worker/fixture.mjs` passed, 41 tests. `node mac-gateway/prove.mjs` printed `PROOF passed`. Recovery did not send a message, create a calendar event, or call the weather service.
+
+### Install
+Stop the gateway and start it again with the same command. No new environment variable. The state directory stays `mac-gateway/.state` unless `QSIRI_GATEWAY_STATE_DIR` was already set. The presentation site is unchanged.

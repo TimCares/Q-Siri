@@ -118,7 +118,7 @@ If `geminiKeyConfigured` is false, Start tells you to set the key. With both gat
 Check the mint contract and the non-blocking ping without a phone:
 
 ```sh
-node --test mac-gateway/test-voice-wire.mjs mac-gateway/test-open-cancel.mjs
+node --test mac-gateway/test-voice-wire.mjs mac-gateway/test-open-cancel.mjs mac-gateway/test-restart.mjs
 node --test site-worker/fixture.mjs
 node mac-gateway/prove.mjs
 ```
@@ -198,14 +198,16 @@ Commands:
 - `test.fail` records a fixture failure.
 - `weather.current` with `{ "location" }` returns `{ location, temperatureC, temperatureF, condition, windKmph, humidity }` from `wttr.in`. An empty location is `400` and creates no job. A downstream failure fails the job.
 - `messages.send` with `{ "recipient", "text", "confirmed": true }` sends that one text on iMessage when `recipient` is the named test contact. The result `{ "accepted": true, "service": "iMessage", "receivedByOtherPerson": false }` means Messages accepted the request. While the contact is unnamed, the recipient differs, or `confirmed` is not true, the response is `400` and no job is created.
-- `open.request` with `{ "text" }` hands those words to pinned oh-my-pi 19.2.1 through Bun 1.4.5. Set `QSIRI_OMP_ROOT` to the existing install. The worker does not install or upgrade it. Files stay under `jobs/<job-id>/`. While the worker runs, `progress` is a short status line, plus a step or percent only when the worker sends one. The job stays `running` until the worker process finishes. The phone keeps that job id. If the connection drops, the next check is `GET /v1/jobs/:id` and does not submit the words again. A new voice session reads that same id while it is still running. A new spoken request with different words starts its own job while that one is still running. The first job keeps running. A finished job is left finished, and a later new request can start. `POST /v1/open-requests/:id/cancel` aborts that worker. The status becomes `cancelled`, the folder stays, and a write outside it stays refused. The same id stops once. A second cancel does not start the worker again. Cancelling a finished open request leaves its result. `previewPath` is included only when a file exists in that folder. A page is allowed there and is not required. The folder is not published.
+- `open.request` with `{ "text" }` hands those words to pinned oh-my-pi 19.2.1 through Bun 1.4.5. Set `QSIRI_OMP_ROOT` to the existing install. The worker does not install or upgrade it. Files stay under `jobs/<job-id>/`. While the worker runs, `progress` is a short status line, plus a step or percent only when the worker sends one. The job stays `running` until the worker process finishes. The phone keeps that job id. If the connection drops, the next check is `GET /v1/jobs/:id` and does not submit the words again. If this process restarts while that job is `running` or `cancelling`, the same read is `interrupted`, `executionCount` is unchanged, the worker is not started again, and the job folder stays. No file is added. A job that was `queued` can run after that restart. A new voice session reads that same id while it is still running. A new spoken request with different words starts its own job while that one is still running. The first job keeps running. A finished job is left finished, and a later new request can start. `POST /v1/open-requests/:id/cancel` aborts that worker. The status becomes `cancelled`, the folder stays, and a write outside it stays refused. The same id stops once. A second cancel does not start the worker again. Cancelling a finished open request leaves its result. `previewPath` is included only when a file exists in that folder. A page is allowed there and is not required. The folder is not published.
 - Anything else, including other `messages.*` commands, is a `400` and creates no job.
 
-`executionCount` is how many times a worker actually started. Reconnect, restart, and cancel must not increase it for an existing key.
+`executionCount` is how many times a worker actually started. Reconnect, cancel, and restart do not increase it for a job that was already running, cancelling, or finished. A queued job can start once after a restart. That start is its first execution.
 
 Status values: `queued`, `running`, `cancelling`, `completed`, `failed`, `cancelled`, `interrupted`.
 
-`interrupted` means the gateway process died or was stopped while the job was queued, running, or cancelling. The next start keeps the row and does not run it again. Submit a new key for a new attempt.
+`interrupted` means the gateway process died or was stopped while the job was running or cancelling. The next start keeps the row, leaves `executionCount` unchanged, and does not run it again. A job that was still queued can run. A finished job stays finished. This recovery does not send a message, create a calendar event, or call the weather service. Submit a new key for a new attempt of the interrupted job.
+
+Restart is the same start command. No new environment variable. Stop the process and start it again on the same state directory.
 
 State is `mac-gateway/.state/jobs.sqlite` (WAL, synchronous FULL) unless `QSIRI_GATEWAY_STATE_DIR` points at another directory inside `mac-gateway/`. A second process on the same directory exits. A recycled pid can also refuse startup; that false refusal is intentional.
 
