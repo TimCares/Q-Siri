@@ -62,6 +62,17 @@ final class VoiceSession: ObservableObject {
     private var receivedAudioBytes = 0
     private var playedChunks = 0
     private var peakRMS: Float = 0
+    private var audioRebuilds = 0
+    private var lastRebuildMismatch: String?
+    private var acceptedMismatch: String?
+    private var healthCheck: Task<Void, Never>?
+    private var messagesAtAudioStart = 0
+    private var voicedSeconds = 0.0
+    private var rebuiltForSilentServer = false
+    private var heardCharacters = 0
+    private var loggedMessageKinds = Set<String>()
+    /// Rebuilds of capture and playback for one session, not counting route changes with new ports.
+    private static let audioRebuildLimit = 3
     private var heardText = ""
     private var saidText = ""
     private var sender: WebSocketSender?
@@ -110,12 +121,17 @@ final class VoiceSession: ObservableObject {
                     guard let self, self.active, self.ready else { return }
                     let currentRoute = self.audio.route
                     if isRouteChange {
-                        if currentRoute == self.route { return }
+                        // AirPods HFP changes the hardware rate under the same port names.
+                        if currentRoute == self.route {
+                            self.scheduleAudioHealthCheck("Route notice with the same ports")
+                            return
+                        }
                         self.route = currentRoute
                         // AirPods HFP renegotiates sample rate/ports right after start;
                         // do not kill the session until the first mic packet lands.
                         if self.settlingAudio {
                             self.log("Route settled during startup: \(currentRoute)")
+                            self.scheduleAudioHealthCheck("Route settled during startup")
                             return
                         }
                         if self.recoveringRoute {
@@ -134,6 +150,9 @@ final class VoiceSession: ObservableObject {
                                              object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.log("Device locked/protected data unavailable") }
         })
+        audio.onConfigurationChange = { [weak self] in
+            self?.scheduleAudioHealthCheck("Audio engine configuration changed")
+        }
     }
 
     func log(_ text: String) {
@@ -184,6 +203,12 @@ final class VoiceSession: ObservableObject {
             let allowed = await AVAudioApplication.requestRecordPermission()
             guard self.active, self.generation == id else { return }
             guard allowed else { self.stop("Microphone permission denied. Enable it in Settings."); return }
+            do {
+                try self.audio.prepareSession()
+                self.log("Audio session active before setup; \(self.audio.route)")
+            } catch {
+                self.log("Audio session did not start before setup; it is tried again when setup is accepted")
+            }
             let credential: String
             switch gatewayPlan {
             case .failed(let reason):
@@ -281,6 +306,9 @@ final class VoiceSession: ObservableObject {
 
     private func handle(_ object: [String: Any], id: UUID, ws: URLSessionWebSocketTask) throws {
         receivedMessages += 1
+        for kind in object.keys.sorted() where loggedMessageKinds.insert(kind).inserted {
+            log("Gemini sent its first \(kind) message")
+        }
         if let toolCall = object["toolCall"] as? [String: Any] {
             acceptToolCall(toolCall)
         }
@@ -301,6 +329,8 @@ final class VoiceSession: ObservableObject {
             status = "Starting audio — waiting for microphone"
             log("Setup accepted; \(route)")
             log(audio.formatDescription)
+            log(audio.hardwareDescription)
+            messagesAtAudioStart = receivedMessages
             sayPendingOpenResults()
             // AirPods HFP often stops the graph before the first diagnostic tick;
             // recover immediately so the first reply is not delayed ~2–5 s.
@@ -318,11 +348,13 @@ final class VoiceSession: ObservableObject {
                         return
                     }
                     if !self.recoverStartupGraphIfNeeded() { return }
+                    self.checkAudioHealth("Periodic check")
+                    self.rebuildIfGeminiHearsNothing()
                     let now = ProcessInfo.processInfo.systemUptime
                     guard now - lastStatusLog >= 2 else { continue }
                     lastStatusLog = now
                     let db = Int(20 * log10(max(self.peakRMS, 0.000001)))
-                    self.log("Audio: captured=\(self.capturedPackets) packets uploaded=\(self.uploadedBytes) bytes peak=\(db)dBFS received=\(self.receivedMessages) messages audio=\(self.receivedAudioBytes) bytes played=\(self.playedChunks) chunks queued=\(String(format: "%.2f", self.audio.bufferedSeconds))s")
+                    self.log("Audio: captured=\(self.capturedPackets) packets uploaded=\(self.uploadedBytes) bytes peak=\(db)dBFS voiced=\(String(format: "%.1f", self.voicedSeconds))s received=\(self.receivedMessages) messages heard=\(self.heardCharacters) chars audio=\(self.receivedAudioBytes) bytes played=\(self.playedChunks) chunks queued=\(String(format: "%.2f", self.audio.bufferedSeconds))s")
                     if self.capturedPackets == 0 { self.log("No converted microphone packets yet; check input device/permission and runtime") }
                     self.peakRMS = 0
                 }
@@ -370,6 +402,7 @@ final class VoiceSession: ObservableObject {
         }
         if let heard = (content["inputTranscription"] as? [String: Any])?["text"] as? String {
             heardText += heard
+            heardCharacters += heard.count
         }
         if let said = (content["outputTranscription"] as? [String: Any])?["text"] as? String {
             saidText += said
@@ -393,6 +426,7 @@ final class VoiceSession: ObservableObject {
                     self.capturedPackets += 1
                     self.peakRMS = max(self.peakRMS, packet.rms)
                     if packet.voiced {
+                        self.voicedSeconds += Double(packet.data.count) / 32_000
                         self.lastVoice = packet.capturedAt
                         self.speechEnd = nil
                     } else if let last = self.lastVoice, packet.capturedAt - last > 0.3 {
@@ -415,10 +449,11 @@ final class VoiceSession: ObservableObject {
 
     // Keep the Live socket. Rebuild local capture and playback when AirPods
     // disconnect or the speaker changes after startup.
-    private func recoverMidSessionRouteChange(id: UUID) {
+    private func recoverMidSessionRouteChange(id: UUID, reason: String? = nil) {
         guard active, ready, generation == id, !recoveringRoute else { return }
+        healthCheck?.cancel(); healthCheck = nil
         recoveringRoute = true
-        log("Route changed mid-session: \(audio.route) — rebuilding capture/playback")
+        log("\(reason ?? "Route changed mid-session"): \(audio.route) — rebuilding capture/playback")
         status = "Listening — recovering audio route"
         do {
             let stream = try audio.migrateToCurrentRoute { [weak self] in
@@ -433,12 +468,58 @@ final class VoiceSession: ObservableObject {
             recoveringRoute = false
             log("Audio path recovered after route change; \(route)")
             log(audio.formatDescription)
+            log(audio.hardwareDescription)
             publishListeningStatus()
             beginMicUpload(stream: stream, id: id)
         } catch {
             recoveringRoute = false
             stop("Route change recovery failed. Restart with a fresh token.")
         }
+    }
+
+    // Notifications arrive in bursts while HFP settles; check once the burst is over.
+    private func scheduleAudioHealthCheck(_ reason: String) {
+        guard active, ready, !recoveringRoute else { return }
+        let id = generation
+        healthCheck?.cancel()
+        healthCheck = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled, let self, self.generation == id else { return }
+            self.healthCheck = nil
+            self.checkAudioHealth(reason)
+        }
+    }
+
+    private func checkAudioHealth(_ reason: String) {
+        guard active, ready, !recoveringRoute, let mismatch = audio.captureMismatch else { return }
+        if mismatch == acceptedMismatch { return }
+        if mismatch == lastRebuildMismatch {
+            // A rebuild already ran for this and the hardware still reports it, so it is how this route runs.
+            acceptedMismatch = mismatch
+            log("\(reason): \(mismatch) is still there after a rebuild; leaving the audio path as it is")
+            return
+        }
+        if !rebuildAudioPath("\(reason): \(mismatch)", mismatch: mismatch) { acceptedMismatch = mismatch }
+    }
+
+    // Speech that Gemini never transcribes means it is not getting usable audio.
+    private func rebuildIfGeminiHearsNothing() {
+        guard !rebuiltForSilentServer, !recoveringRoute, voicedSeconds >= 4,
+              heardCharacters == 0, receivedAudioBytes == 0 else { return }
+        rebuiltForSilentServer = true
+        rebuildAudioPath("Gemini sent nothing back after \(Int(voicedSeconds)) s of speech", mismatch: nil)
+    }
+
+    @discardableResult
+    private func rebuildAudioPath(_ reason: String, mismatch: String?) -> Bool {
+        guard audioRebuilds < Self.audioRebuildLimit else {
+            log("\(reason); audio was already rebuilt \(audioRebuilds) times this session, so it is left as it is")
+            return false
+        }
+        audioRebuilds += 1
+        lastRebuildMismatch = mismatch
+        recoverMidSessionRouteChange(id: generation, reason: reason)
+        return true
     }
 
     private func flushTranscripts() {
@@ -477,6 +558,8 @@ final class VoiceSession: ObservableObject {
                 return true
             }
         }
+        if recoveringRoute { return true }
+        if rebuildAudioPath("Audio engine stopped after setup", mismatch: nil) { return active }
         stop("Audio engine stopped after setup. Check audio route and restart with a fresh token.")
         return false
     }
@@ -489,6 +572,7 @@ final class VoiceSession: ObservableObject {
         sendTask?.cancel(); sendTask = nil
         deadline?.cancel(); deadline = nil
         diagnosticsTask?.cancel(); diagnosticsTask = nil
+        healthCheck?.cancel(); healthCheck = nil
         startupTimeout?.cancel(); startupTimeout = nil
         sender = nil
         activeGateway = nil
@@ -501,6 +585,9 @@ final class VoiceSession: ObservableObject {
         settlingAudio = false
         capturedPackets = 0; uploadedBytes = 0; receivedMessages = 0
         receivedAudioBytes = 0; playedChunks = 0; peakRMS = 0
+        audioRebuilds = 0; lastRebuildMismatch = nil; acceptedMismatch = nil
+        messagesAtAudioStart = 0; voicedSeconds = 0; rebuiltForSilentServer = false
+        heardCharacters = 0; loggedMessageKinds.removeAll()
         macToolInFlight = 0
         openProgressShown.removeAll()
         openProgressSpoken.removeAll()
