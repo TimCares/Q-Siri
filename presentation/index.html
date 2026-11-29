@@ -1,0 +1,1085 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <meta name="theme-color" content="#FAFAFA">
+  <meta name="description" content="Q-Siri keeps the conversation on your iPhone while your Mac runs the work.">
+  <title>Q-Siri — just talk.</title>
+  <style>
+    :root {
+      --void: #FAFAFA;
+      --ink: #0F0F0F;
+      --red: #FF2A2A;
+      --font: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Helvetica Neue", Helvetica, Arial, sans-serif;
+      --mono: "SF Mono", ui-monospace, "JetBrains Mono", Menlo, Consolas, monospace;
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-snap-type: y mandatory; scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background-color: var(--void);
+      background-image:
+        linear-gradient(to right, rgba(15, 15, 15, 0.14) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(15, 15, 15, 0.14) 1px, transparent 1px);
+      background-size: 48px 48px;
+      color: var(--ink);
+      font-family: var(--font);
+      font-size: 17px;
+      line-height: 1.45;
+      text-rendering: optimizeLegibility;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .geometry {
+      position: fixed;
+      z-index: 0;
+      inset: 0;
+      pointer-events: none;
+      overflow: hidden;
+    }
+    .geometry svg {
+      position: absolute;
+      width: 118vmin;
+      height: 118vmin;
+      right: -6vw;
+      top: 50%;
+      transform: translateY(-50%);
+    }
+    .mass, .radials {
+      transform-box: view-box;
+      transform-origin: 50% 50%;
+    }
+    .mass-a, .mass-b {
+      transition: transform 0.32s cubic-bezier(0.18, 1.35, 0.32, 1);
+    }
+    .hair, .ticks, .radials path, .trace, .fault, .frame {
+      vector-effect: non-scaling-stroke;
+    }
+    .radials-a { animation: spin 28s linear infinite; }
+    .radials-b, .radials-c { opacity: 0; }
+    .trace {
+      fill: none;
+      stroke: var(--red);
+      stroke-width: 1.5;
+    }
+    .trace-idle {
+      stroke-dasharray: 48 2603.5;
+      animation: trace-a 16s linear infinite;
+    }
+    .trace-b {
+      stroke-dasharray: 32 2054.2;
+      animation: trace-b 10s linear infinite;
+      opacity: 0;
+    }
+    .trace-c {
+      stroke-dasharray: 24 1772.6;
+      animation: trace-c 7s linear infinite;
+      opacity: 0;
+    }
+    .trace-action { opacity: 0; }
+    .fault { opacity: 0; }
+
+    body[data-state="connecting"] .mass-a { transform: rotate(7deg); }
+    body[data-state="connecting"] .trace-idle {
+      animation-duration: 1.15s;
+      animation-timing-function: steps(5, end);
+    }
+
+    body[data-state="listening"] .mass-a { transform: rotate(18deg); }
+    body[data-state="listening"] .mass-b { transform: rotate(-8deg); }
+    body[data-state="listening"] .radials-b,
+    body[data-state="listening"] .trace-b { opacity: 1; }
+    body[data-state="listening"] .radials-a { animation-duration: 14s; }
+    body[data-state="listening"] .trace-idle { animation-duration: 9s; }
+
+    body[data-state="speaking"] .mass-a { transform: rotate(-16deg); }
+    body[data-state="speaking"] .mass-b { transform: rotate(27deg); }
+    body[data-state="speaking"] .radials-b,
+    body[data-state="speaking"] .radials-c,
+    body[data-state="speaking"] .trace-b,
+    body[data-state="speaking"] .trace-c { opacity: 1; }
+    body[data-state="speaking"] .radials-a { animation-duration: 8s; }
+    body[data-state="speaking"] .trace-idle { animation-duration: 6s; }
+
+    body[data-state="working"] .mass-a { transform: rotate(34deg); }
+    body[data-state="working"] .mass-b { transform: rotate(-24deg); }
+    body[data-state="working"] .radials-b,
+    body[data-state="working"] .radials-c,
+    body[data-state="working"] .trace-b,
+    body[data-state="working"] .trace-c { opacity: 1; }
+    body[data-state="working"] .radials-a { animation-duration: 5.5s; }
+    body[data-state="working"] .trace-idle { animation-duration: 4.2s; }
+
+    body[data-state="confirm"] .mass-a,
+    body[data-state="confirm"] .mass-b,
+    body[data-state="offline"] .mass-a,
+    body[data-state="offline"] .mass-b {
+      transition: none;
+      transform: rotate(0deg);
+    }
+    body[data-state="confirm"] .radials,
+    body[data-state="confirm"] .trace-idle,
+    body[data-state="confirm"] .trace-b,
+    body[data-state="confirm"] .trace-c,
+    body[data-state="offline"] .radials,
+    body[data-state="offline"] .trace-idle,
+    body[data-state="offline"] .trace-b,
+    body[data-state="offline"] .trace-c { animation: none; }
+    body[data-state="confirm"] .trace-action {
+      opacity: 1;
+      animation: trace-frame 2.6s linear infinite;
+    }
+    body[data-state="offline"] .trace-idle {
+      opacity: 1;
+      stroke-dasharray: 10 22 5 2614.5;
+      stroke-dashoffset: 420;
+    }
+    body[data-state="offline"] .fault { opacity: 1; }
+
+    @keyframes spin { to { transform: rotate(360deg); } }
+    @keyframes trace-a { to { stroke-dashoffset: -2651.5; } }
+    @keyframes trace-b { to { stroke-dashoffset: -2086.2; } }
+    @keyframes trace-c { to { stroke-dashoffset: -1796.6; } }
+    @keyframes trace-frame { to { stroke-dashoffset: -400; } }
+
+    .topbar, .dots, .jobbar, .module, main { position: relative; z-index: 2; }
+    .topbar {
+      position: fixed;
+      z-index: 5;
+      top: 0; left: 0; right: 0;
+      height: 56px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 24px;
+      background: var(--void);
+      border-bottom: 1px solid var(--red);
+    }
+    .mark {
+      color: var(--ink);
+      text-decoration: none;
+      font-weight: 700;
+      font-size: 15px;
+      letter-spacing: 0.14em;
+      text-transform: lowercase;
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      height: 32px;
+      padding: 0 12px;
+      border: 1px solid var(--ink);
+      background: var(--void);
+      color: var(--ink);
+      font-size: 12px;
+      font-weight: 650;
+      letter-spacing: 0.12em;
+      text-transform: lowercase;
+    }
+    .dot {
+      width: 8px;
+      height: 8px;
+      background: var(--red);
+    }
+    body[data-state="idle"] .dot {
+      background: transparent;
+      border: 1px solid var(--ink);
+    }
+
+    .dots {
+      position: fixed;
+      z-index: 5;
+      right: 20px;
+      top: 50%;
+      translate: 0 -50%;
+      display: grid;
+      gap: 12px;
+    }
+    .dots a {
+      width: 8px;
+      height: 8px;
+      background: transparent;
+      border: 1px solid var(--ink);
+    }
+    .dots a[aria-current="true"] {
+      background: var(--red);
+      border-color: var(--red);
+    }
+
+    .module {
+      position: fixed;
+      z-index: 4;
+      right: 48px;
+      bottom: 28px;
+      width: 196px;
+      padding: 12px 14px 14px;
+      background: var(--void);
+      border: 1px solid var(--red);
+    }
+    .module-k {
+      display: block;
+      margin-bottom: 6px;
+      font-size: 11px;
+      font-weight: 650;
+      letter-spacing: 0.16em;
+      text-transform: lowercase;
+    }
+    #angle {
+      display: block;
+      color: var(--red);
+      font-family: var(--mono);
+      font-size: 28px;
+      letter-spacing: -0.04em;
+      line-height: 1;
+    }
+    #orb-caption {
+      display: block;
+      margin: 8px 0 0;
+      font-family: var(--mono);
+      font-size: 12px;
+      line-height: 1.35;
+    }
+
+    main { display: block; }
+    section {
+      min-height: 100svh;
+      scroll-snap-align: start;
+      scroll-snap-stop: always;
+      display: grid;
+      grid-template-columns: minmax(300px, 740px) 1fr;
+      align-items: center;
+      padding: 88px 40px 80px 48px;
+    }
+    .wrap {
+      width: 100%;
+      background: var(--void);
+      border-top: 1px solid var(--red);
+      border-left: 1px solid var(--red);
+      padding: 28px 32px 32px;
+    }
+    .narrow { max-width: 640px; }
+    .kicker {
+      margin: 0 0 16px;
+      color: var(--ink);
+      font-size: 12px;
+      font-weight: 650;
+      letter-spacing: 0.14em;
+      text-transform: lowercase;
+    }
+    .kicker::before {
+      content: "";
+      display: inline-block;
+      width: 18px;
+      height: 1px;
+      margin-right: 10px;
+      background: var(--red);
+      vertical-align: middle;
+    }
+    h1, h2, p { margin-top: 0; }
+    h1, h2, .card h3, .facts h3 {
+      text-transform: lowercase;
+    }
+    h1 {
+      margin: 0 0 18px;
+      font-size: clamp(64px, 9vw, 120px);
+      font-weight: 700;
+      letter-spacing: -0.06em;
+      line-height: 0.88;
+    }
+    h2 {
+      margin: 0 0 12px;
+      font-size: clamp(36px, 4.6vw, 64px);
+      font-weight: 700;
+      letter-spacing: -0.05em;
+      line-height: 0.94;
+    }
+    .lede, .intro {
+      margin: 0;
+      max-width: 36rem;
+      color: var(--ink);
+      font-size: clamp(18px, 2vw, 22px);
+      font-weight: 450;
+      line-height: 1.4;
+      letter-spacing: -0.02em;
+    }
+    .hint {
+      margin: 22px 0 0;
+      color: var(--ink);
+      font-family: var(--mono);
+      font-size: 12px;
+    }
+
+    .cards, .facts {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 0;
+      margin-top: 28px;
+      border: 1px solid var(--red);
+    }
+    .card, .facts article, .transcript, .confirm, .panel {
+      border-radius: 0;
+    }
+    .card, .facts article {
+      padding: 22px 20px 20px;
+      background: var(--void);
+      color: var(--ink);
+      border-right: 1px solid var(--red);
+    }
+    .card:last-child, .facts article:last-child { border-right: 0; }
+    .card:nth-child(odd), .facts article:nth-child(odd) {
+      background: var(--ink);
+      color: var(--void);
+    }
+    .index {
+      display: block;
+      margin-bottom: 28px;
+      color: var(--red);
+      font-family: var(--mono);
+      font-size: 12px;
+      letter-spacing: 0.08em;
+    }
+    h3 {
+      margin: 0 0 8px;
+      font-size: 22px;
+      font-weight: 650;
+      letter-spacing: -0.03em;
+    }
+    .card p, .facts p, .panel .note, .fine {
+      margin: 0;
+      color: inherit;
+      font-size: 16px;
+      line-height: 1.45;
+    }
+    .fine { color: var(--ink); }
+
+    .state-layout {
+      display: grid;
+      grid-template-columns: minmax(200px, 250px) minmax(0, 1fr);
+      gap: 12px;
+      margin-top: 28px;
+      align-items: stretch;
+    }
+    .rail { display: grid; gap: 0; border: 1px solid var(--red); }
+    button, .ghost {
+      font: inherit;
+      color: inherit;
+      cursor: pointer;
+      border-radius: 0;
+      transition: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .rail button, .play, .choice {
+      border: 1px solid var(--red);
+      background: var(--void);
+      color: var(--ink);
+      min-height: 42px;
+      padding: 8px 12px;
+      text-align: left;
+    }
+    .rail button {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      width: 100%;
+      border: 0;
+      border-bottom: 1px solid var(--red);
+      text-transform: lowercase;
+    }
+    .rail button:last-child { border-bottom: 0; }
+    .rail button[aria-pressed="true"],
+    .rail button:active,
+    .play[aria-pressed="true"],
+    .play:active,
+    .choice:active {
+      background: var(--ink);
+      color: var(--void);
+    }
+    .key {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--red);
+    }
+    .panel {
+      min-height: 240px;
+      padding: 24px 24px 22px;
+      background: var(--ink);
+      color: var(--void);
+      border: 1px solid var(--red);
+    }
+    .panel .kicker { color: var(--red); }
+    .spoken {
+      margin: 8px 0 12px;
+      color: var(--void);
+      font-size: clamp(28px, 3vw, 40px);
+      font-weight: 650;
+      letter-spacing: -0.04em;
+      line-height: 1.05;
+    }
+    .controls { display: flex; flex-wrap: wrap; gap: 0; margin-top: 22px; }
+    .play { text-transform: lowercase; }
+
+    .transcript {
+      margin-top: 28px;
+      max-width: 680px;
+      background: var(--void);
+      border: 1px solid var(--red);
+    }
+    .line {
+      display: grid;
+      grid-template-columns: 92px 1fr;
+      gap: 12px;
+      padding: 14px 16px;
+    }
+    .line + .line { border-top: 1px solid var(--red); }
+    .who {
+      color: var(--ink);
+      font-size: 12px;
+      font-weight: 650;
+      letter-spacing: 0.12em;
+      text-transform: lowercase;
+      padding-top: 4px;
+    }
+    .say { font-size: 18px; letter-spacing: -0.02em; color: var(--ink); }
+
+    .confirm {
+      position: relative;
+      margin-top: 28px;
+      max-width: 680px;
+      padding: 28px;
+      background: var(--void);
+      color: var(--ink);
+      border: 1px solid var(--ink);
+    }
+    .confirm h3 {
+      font-size: 28px;
+      font-weight: 650;
+      letter-spacing: -0.035em;
+      line-height: 1.15;
+      max-width: 22ch;
+    }
+    .action-frame {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+    }
+    .action-trace {
+      fill: none;
+      stroke: var(--red);
+      stroke-width: 1.5;
+      vector-effect: non-scaling-stroke;
+      stroke-dasharray: 36 364;
+      opacity: 0;
+    }
+    body[data-state="confirm"] .confirm {
+      background: var(--ink);
+      color: var(--void);
+      border-color: var(--red);
+    }
+    body[data-state="confirm"] .confirm .fine { color: var(--void); }
+    body[data-state="confirm"] .action-trace { opacity: 1; }
+    .choices { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 22px; }
+    .choice { text-transform: lowercase; }
+    .choice.primary {
+      background: var(--ink);
+      color: var(--void);
+      border-color: var(--red);
+      font-weight: 650;
+    }
+    .choice.primary:active {
+      background: var(--void);
+      color: var(--ink);
+    }
+    body[data-state="confirm"] .choice.primary {
+      background: var(--void);
+      color: var(--ink);
+    }
+    body[data-state="confirm"] .choice {
+      background: transparent;
+      color: var(--void);
+    }
+    body[data-state="confirm"] .choice.primary:active,
+    body[data-state="confirm"] .choice:active {
+      background: var(--void);
+      color: var(--ink);
+    }
+    .result {
+      min-height: 1.4em;
+      margin: 16px 0 0;
+      color: inherit;
+      font-weight: 650;
+    }
+    .fine { margin-top: 16px; font-size: 14px; max-width: 46rem; }
+    .close-note { margin-top: 22px; }
+
+    .jobbar {
+      position: fixed;
+      z-index: 5;
+      left: 48px;
+      bottom: 28px;
+      display: flex;
+      align-items: stretch;
+      min-height: 44px;
+      background: var(--ink);
+      color: var(--void);
+      border: 1px solid var(--red);
+      font-size: 13px;
+      letter-spacing: 0.04em;
+      text-transform: lowercase;
+    }
+    .jobbar[hidden] { display: none; }
+    .jobbar span {
+      display: flex;
+      align-items: center;
+      padding: 0 16px;
+      border-right: 1px solid var(--red);
+    }
+    .jobbar span:last-child { border-right: 0; }
+    .mono { font-family: var(--mono); letter-spacing: 0; text-transform: none; }
+    .job-status {
+      color: var(--red);
+      font-family: var(--mono);
+      font-weight: 500;
+    }
+    .job-status[data-status="queued"],
+    .job-status[data-status="done"] { color: var(--void); }
+
+    :focus-visible {
+      outline: 2px solid var(--red);
+      outline-offset: 3px;
+    }
+
+    @media (max-width: 860px) {
+      .geometry svg {
+        width: 150vw;
+        height: 150vw;
+        right: -46vw;
+        top: 18vh;
+        transform: none;
+      }
+      .dots { display: none; }
+      .cards, .facts, .state-layout { grid-template-columns: 1fr; }
+      .card, .facts article {
+        border-right: 0;
+        border-bottom: 1px solid var(--red);
+      }
+      .card:last-child, .facts article:last-child { border-bottom: 0; }
+      section {
+        grid-template-columns: 1fr;
+        padding: 152px 16px 112px;
+      }
+      .topbar { padding-inline: 16px; }
+      .module {
+        left: 16px;
+        right: 16px;
+        top: 68px;
+        bottom: auto;
+        width: auto;
+        display: flex;
+        align-items: baseline;
+        gap: 16px;
+      }
+      .module-k { margin: 0; }
+      #orb-caption { margin: 0 0 0 auto; }
+      .jobbar {
+        left: 16px;
+        right: 16px;
+        bottom: 12px;
+      }
+      h1 { font-size: 64px; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+      *, *::before, *::after {
+        animation: none !important;
+        transition: none !important;
+      }
+      body[data-state="connecting"] .mass-a { transform: rotate(7deg); }
+      body[data-state="listening"] .mass-a { transform: rotate(18deg); }
+      body[data-state="listening"] .mass-b { transform: rotate(-8deg); }
+      body[data-state="speaking"] .mass-a { transform: rotate(-16deg); }
+      body[data-state="speaking"] .mass-b { transform: rotate(27deg); }
+      body[data-state="working"] .mass-a { transform: rotate(34deg); }
+      body[data-state="working"] .mass-b { transform: rotate(-24deg); }
+      body[data-state="confirm"] .mass-a,
+      body[data-state="confirm"] .mass-b,
+      body[data-state="offline"] .mass-a,
+      body[data-state="offline"] .mass-b,
+      body[data-state="idle"] .mass-a,
+      body[data-state="idle"] .mass-b { transform: rotate(0deg); }
+    }
+  </style>
+</head>
+<body data-state="listening" data-scene="hero">
+  <div class="geometry" aria-hidden="true">
+    <svg viewBox="0 0 1000 1000">
+      <defs>
+        <pattern id="engrave" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(28)">
+          <line x1="0" y1="0" x2="0" y2="7" stroke="#FAFAFA" stroke-width="0.8"></line>
+        </pattern>
+      </defs>
+
+      <g class="frame" fill="none" stroke="#0F0F0F" stroke-width="1">
+        <path d="M40 500 H960 M500 40 V960"></path>
+        <rect x="150" y="150" width="700" height="700"></rect>
+        <rect x="230" y="230" width="540" height="540"></rect>
+      </g>
+
+      <g class="ticks" fill="none" stroke="#0F0F0F" stroke-width="1">
+        <path d="M500.0 32.0 L500.0 8.0 M623.2 40.2 L627.3 24.8 M738.0 87.8 L746.0 73.9 M830.9 169.1 L847.9 152.1 M912.2 262.0 L926.1 254.0 M959.8 376.8 L975.2 372.7 M968.0 500.0 L992.0 500.0 M959.8 623.2 L975.2 627.3 M912.2 738.0 L926.1 746.0 M830.9 830.9 L847.9 847.9 M738.0 912.2 L746.0 926.1 M623.2 959.8 L627.3 975.2 M500.0 968.0 L500.0 992.0 M376.8 959.8 L372.7 975.2 M262.0 912.2 L254.0 926.1 M169.1 830.9 L152.1 847.9 M87.8 738.0 L73.9 746.0 M40.2 623.2 L24.8 627.3 M32.0 500.0 L8.0 500.0 M40.2 376.8 L24.8 372.7 M87.8 262.0 L73.9 254.0 M169.1 169.1 L152.1 152.1 M262.0 87.8 L254.0 73.9 M376.8 40.2 L372.7 24.8"></path>
+      </g>
+
+      <g class="mass mass-a" fill="none">
+        <rect width="1000" height="1000" fill="none"></rect>
+        <circle cx="500" cy="500" r="390" stroke="#0F0F0F" stroke-width="72" stroke-dasharray="860 1590" stroke-dashoffset="160"></circle>
+        <circle cx="500" cy="500" r="390" stroke="url(#engrave)" stroke-width="72" stroke-dasharray="860 1590" stroke-dashoffset="160"></circle>
+        <circle cx="500" cy="500" r="390" stroke="#FAFAFA" stroke-width="16" stroke-dasharray="150 2300" stroke-dashoffset="40"></circle>
+        <circle cx="500" cy="500" r="300" stroke="#0F0F0F" stroke-width="40" stroke-dasharray="520 1365" stroke-dashoffset="-120"></circle>
+        <circle cx="500" cy="500" r="300" stroke="#FAFAFA" stroke-width="10" stroke-dasharray="90 1795" stroke-dashoffset="-40"></circle>
+        <circle cx="500" cy="500" r="210" stroke="#0F0F0F" stroke-width="26" stroke-dasharray="340 980" stroke-dashoffset="200"></circle>
+        <circle cx="500" cy="500" r="210" stroke="#FAFAFA" stroke-width="7" stroke-dasharray="70 1250" stroke-dashoffset="250"></circle>
+        <rect x="500" y="488" width="310" height="22" fill="#0F0F0F" stroke="none"></rect>
+        <rect x="508" y="496" width="180" height="6" fill="#FAFAFA" stroke="none"></rect>
+        <rect x="742" y="210" width="18" height="290" fill="#0F0F0F" stroke="none"></rect>
+        <rect x="748" y="228" width="6" height="150" fill="#FAFAFA" stroke="none"></rect>
+      </g>
+
+      <g class="mass mass-b" fill="none">
+        <rect width="1000" height="1000" fill="none"></rect>
+        <circle cx="548" cy="452" r="450" stroke="#0F0F0F" stroke-width="18" stroke-dasharray="480 2347" stroke-dashoffset="700"></circle>
+        <circle cx="548" cy="452" r="450" stroke="#FAFAFA" stroke-width="5" stroke-dasharray="90 2737" stroke-dashoffset="760"></circle>
+        <circle cx="548" cy="452" r="168" stroke="#0F0F0F" stroke-width="48" stroke-dasharray="260 796" stroke-dashoffset="40"></circle>
+        <circle cx="548" cy="452" r="168" stroke="#FAFAFA" stroke-width="12" stroke-dasharray="70 986" stroke-dashoffset="90"></circle>
+      </g>
+
+      <g class="hair" fill="none" stroke="#0F0F0F" stroke-width="1">
+        <circle cx="500" cy="500" r="470" stroke-dasharray="2 8"></circle>
+        <circle cx="500" cy="500" r="360" stroke-dasharray="28 14"></circle>
+        <circle cx="500" cy="500" r="248"></circle>
+        <circle cx="500" cy="500" r="96" stroke-dasharray="80 40"></circle>
+        <circle cx="548" cy="452" r="320" stroke-dasharray="18 22"></circle>
+      </g>
+
+      <g class="radials radials-a" fill="none" stroke="#FF2A2A" stroke-width="1">
+        <rect width="1000" height="1000" fill="none"></rect>
+        <path d="M618.0 500.0 L958.0 500.0 M583.4 583.4 L823.9 823.9 M500.0 618.0 L500.0 958.0 M416.6 583.4 L176.1 823.9 M382.0 500.0 L42.0 500.0 M416.6 416.6 L176.1 176.1 M500.0 382.0 L500.0 42.0 M583.4 416.6 L823.9 176.1"></path>
+      </g>
+      <g class="radials radials-b" fill="none" stroke="#FF2A2A" stroke-width="1">
+        <path d="M615.7 523.0 L949.2 589.4 M565.6 598.1 L754.5 880.8 M477.0 615.7 L410.6 949.2 M401.9 565.6 L119.2 754.5 M384.3 477.0 L50.8 410.6 M434.4 401.9 L245.5 119.2 M523.0 384.3 L589.4 50.8 M598.1 434.4 L880.8 245.5"></path>
+      </g>
+      <g class="radials radials-c" fill="none" stroke="#FF2A2A" stroke-width="1">
+        <path d="M609.0 545.2 L923.1 675.3 M545.2 609.0 L675.3 923.1 M454.8 609.0 L324.7 923.1 M391.0 545.2 L76.9 675.3 M391.0 454.8 L76.9 324.7 M454.8 391.0 L324.7 76.9 M545.2 391.0 L675.3 76.9 M609.0 454.8 L923.1 324.7"></path>
+      </g>
+
+      <g class="fault" fill="none" stroke="#FF2A2A" stroke-width="2.5">
+        <path d="M748 196 h92"></path>
+        <path d="M748 196 l16 -16 M748 196 l16 16"></path>
+        <path d="M840 196 l-16 -16 M840 196 l-16 16"></path>
+      </g>
+
+      <circle class="trace trace-idle" cx="500" cy="500" r="422"></circle>
+      <circle class="trace trace-b" cx="500" cy="500" r="332"></circle>
+      <circle class="trace trace-c" cx="500" cy="500" r="286"></circle>
+
+      <rect x="488" y="488" width="24" height="24" fill="#0F0F0F"></rect>
+      <rect x="494" y="494" width="12" height="12" fill="#FAFAFA"></rect>
+      <rect x="498" y="498" width="4" height="4" fill="#FF2A2A"></rect>
+
+      <text x="868" y="484" fill="#FF2A2A" font-family="ui-monospace, Menlo, monospace" font-size="13">0°</text>
+      <text x="512" y="36" fill="#FF2A2A" font-family="ui-monospace, Menlo, monospace" font-size="13">90°</text>
+      <text x="612" y="646" fill="#0F0F0F" font-family="ui-monospace, Menlo, monospace" font-size="12">r 390</text>
+    </svg>
+  </div>
+
+  <header class="topbar">
+    <a class="mark" href="#hero">q-siri</a>
+    <div class="pill">
+      <span class="dot" aria-hidden="true"></span>
+      <span id="pill-label">Listening</span>
+    </div>
+  </header>
+
+  <nav class="dots" aria-label="Sections">
+    <a href="#hero" aria-label="Opening" aria-current="true"></a>
+    <a href="#moves" aria-label="Three moves"></a>
+    <a href="#states" aria-label="Session states"></a>
+    <a href="#job" aria-label="Background job"></a>
+    <a href="#confirm" aria-label="Confirmation"></a>
+    <a href="#close" aria-label="What the demo does"></a>
+  </nav>
+
+  <div class="module" aria-hidden="true">
+    <span class="module-k">module</span>
+    <span id="angle">22.50°</span>
+    <p id="orb-caption">Listening.</p>
+  </div>
+
+  <main>
+    <section id="hero" data-scene="hero">
+      <div class="wrap narrow">
+        <p class="kicker">cares labs · hackathon</p>
+        <h1>just talk.</h1>
+        <p class="lede">One start on your iPhone. Then you speak. Q-Siri runs the work on your Mac and stays in the conversation while it does.</p>
+        <p class="hint">AirPods in. The Mac keeps the job. You keep the microphone.</p>
+      </div>
+    </section>
+
+    <section id="moves" data-scene="moves">
+      <div class="wrap">
+        <p class="kicker">how a session feels</p>
+        <h2>three moves.</h2>
+        <p class="intro">Voice is the interface. The Mac is where the work actually happens.</p>
+        <div class="cards">
+          <article class="card">
+            <span class="index">01</span>
+            <h3>start once</h3>
+            <p>One explicit start. The session then waits with a simple line: ready when you are.</p>
+          </article>
+          <article class="card">
+            <span class="index">02</span>
+            <h3>talk over it</h3>
+            <p>Speak while it is talking and playback stops. Your turn wins. Interrupting the voice does not cancel the Mac job.</p>
+          </article>
+          <article class="card">
+            <span class="index">03</span>
+            <h3>leave it running</h3>
+            <p>A long request is acknowledged once. You keep talking. Progress is spoken only after it is verified.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section id="states" data-scene="states">
+      <div class="wrap">
+        <p class="kicker">session</p>
+        <h2>one state at a time.</h2>
+        <p class="intro">Seven states. One is primary. A Mac job, when one exists, stays on a second line.</p>
+        <div class="state-layout">
+          <div class="rail" id="rail" role="group" aria-label="Session states">
+            <button type="button" data-state="idle" aria-pressed="false">idle <span class="key">1</span></button>
+            <button type="button" data-state="connecting" aria-pressed="false">connecting <span class="key">2</span></button>
+            <button type="button" data-state="listening" aria-pressed="true">listening <span class="key">3</span></button>
+            <button type="button" data-state="speaking" aria-pressed="false">speaking <span class="key">4</span></button>
+            <button type="button" data-state="working" aria-pressed="false">working <span class="key">5</span></button>
+            <button type="button" data-state="confirm" aria-pressed="false">awaiting confirmation <span class="key">6</span></button>
+            <button type="button" data-state="offline" aria-pressed="false">offline <span class="key">7</span></button>
+          </div>
+          <div class="panel">
+            <p class="kicker" id="state-name">listening</p>
+            <p class="spoken" id="spoken" aria-live="polite">Listening.</p>
+            <p class="note" id="state-note">Your turn. The microphone is open, and the Mac is still there if a job is already running.</p>
+            <div class="controls">
+              <button class="play" id="play" type="button" aria-pressed="false">play the session</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="job" data-scene="job">
+      <div class="wrap">
+        <p class="kicker">long work</p>
+        <h2>the job does not take the microphone.</h2>
+        <p class="intro">Queue it, say so once, and keep talking. The strip underneath is the Mac’s record, not a guess.</p>
+        <div class="transcript" aria-label="Sample exchange">
+          <div class="line user"><span class="who">you</span><span class="say">Build a small page on the Mac.</span></div>
+          <div class="line assistant"><span class="who">q-siri</span><span class="say">Queued as job 12. I’ll keep talking while that runs.</span></div>
+          <div class="line user"><span class="who">you</span><span class="say">And if I keep talking?</span></div>
+          <div class="line assistant"><span class="who">q-siri</span><span class="say">Listening — site build still running.</span></div>
+        </div>
+        <p class="fine">If the voice drops, the next session checks job 12. It does not start a second build. Success is a verified result.</p>
+      </div>
+    </section>
+
+    <section id="confirm" data-scene="confirm">
+      <div class="wrap">
+        <p class="kicker">risky actions</p>
+        <h2>a yes is specific.</h2>
+        <p class="intro">Confirmation is a state. The exact action is read back. Ambiguity stays here. Only a clear yes leaves it.</p>
+        <div class="confirm">
+          <svg class="action-frame" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+            <rect class="action-trace trace-action" x="1" y="1" width="98" height="98"></rect>
+          </svg>
+          <p class="kicker">awaiting confirmation</p>
+          <h3>Before I do that: send “Running late by 10” to the named test contact?</h3>
+          <p class="fine">Say confirm to send. Say cancel to stop.</p>
+          <div class="choices">
+            <button class="choice primary" id="say-confirm" type="button">say confirm</button>
+            <button class="choice" id="say-cancel" type="button">say cancel</button>
+          </div>
+          <p class="result" id="result" aria-live="polite"></p>
+        </div>
+        <p class="fine">This page only demonstrates the state. It does not send a message. The Mac refuses a send until one test contact is named. Accepted is not the same as delivered. Purchases and live desktop control are outside this demo.</p>
+      </div>
+    </section>
+
+    <section id="close" data-scene="close">
+      <div class="wrap">
+        <p class="kicker">q-siri</p>
+        <h2>voice in. work on the mac.</h2>
+        <div class="facts">
+          <article>
+            <span class="index">phone</span>
+            <h3>holds the conversation</h3>
+            <p>You start once, then talk. Barging in cuts playback. It does not cancel work.</p>
+          </article>
+          <article>
+            <span class="index">mac</span>
+            <h3>holds the job</h3>
+            <p>A request is queued under one id. Repeating that request returns the same job.</p>
+          </article>
+          <article>
+            <span class="index">truth</span>
+            <h3>offline says so</h3>
+            <p>If the Mac cannot be reached, the status says that. Queued work stays put.</p>
+          </article>
+        </div>
+        <p class="fine close-note">Cares Labs. The instrument on the phone is the live session. This page is the presentation of it.</p>
+      </div>
+    </section>
+  </main>
+
+  <div class="jobbar" id="jobbar" hidden>
+    <span>site build</span>
+    <span class="mono">job 12</span>
+    <span class="job-status" id="job-status" data-status="running">running</span>
+  </div>
+
+  <script>
+    const STATES = {
+      idle: {
+        label: "idle",
+        line: "Ready when you are.",
+        note: "The session has not started. There is no microphone stream and no live connection.",
+        angle: "0.00°"
+      },
+      connecting: {
+        label: "connecting",
+        line: "Connecting…",
+        note: "The session is starting. Audio and the short-lived credential settle before you speak.",
+        angle: "11.25°"
+      },
+      listening: {
+        label: "listening",
+        line: "Listening.",
+        note: "Your turn. The microphone is open. A Mac job, if one is running, stays on the strip.",
+        angle: "22.50°"
+      },
+      speaking: {
+        label: "speaking",
+        line: "Speaking.",
+        note: "The assistant is talking. Speak over it and playback stops. That interruption does not cancel the Mac job.",
+        angle: "45.00°"
+      },
+      working: {
+        label: "working",
+        line: "Working on that.",
+        note: "The Mac gateway is executing. The conversation can continue. This is not the same as finished.",
+        angle: "67.50°"
+      },
+      confirm: {
+        label: "awaiting confirmation",
+        line: "Confirm before I continue.",
+        note: "A risky action is staged and has not run. Only a clear yes, bound to this exact action, lets it proceed.",
+        angle: "90.00°"
+      },
+      offline: {
+        label: "offline",
+        line: "I can’t reach your Mac right now.",
+        note: "The voice path or the Mac is down. Jobs already queued stay on the Mac. Coming back checks the job id. It does not submit the work again.",
+        angle: "—.—°"
+      }
+    };
+
+    const order = ["idle", "connecting", "listening", "speaking", "working", "confirm", "offline"];
+    const rail = document.getElementById("rail");
+    const pill = document.getElementById("pill-label");
+    const spoken = document.getElementById("spoken");
+    const note = document.getElementById("state-note");
+    const nameEl = document.getElementById("state-name");
+    const caption = document.getElementById("orb-caption");
+    const angle = document.getElementById("angle");
+    const jobbar = document.getElementById("jobbar");
+    const jobStatus = document.getElementById("job-status");
+    const result = document.getElementById("result");
+    const playBtn = document.getElementById("play");
+    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    let active = "listening";
+    let job = null;
+    let timers = [];
+    let confirmTimer = null;
+
+    function lineFor(id) {
+      if (job && id === "listening") return "Listening — site build still running";
+      return STATES[id].line;
+    }
+
+    function render() {
+      const state = STATES[active];
+      document.body.dataset.state = active;
+      pill.textContent = state.label;
+      nameEl.textContent = state.label;
+      spoken.textContent = lineFor(active);
+      caption.textContent = lineFor(active);
+      angle.textContent = state.angle;
+      note.textContent = state.note;
+      for (const button of rail.querySelectorAll("button")) {
+        button.setAttribute("aria-pressed", button.dataset.state === active ? "true" : "false");
+      }
+      jobbar.hidden = !job;
+      if (job) {
+        jobStatus.textContent = job.status;
+        jobStatus.dataset.status = job.status;
+      }
+    }
+
+    function stopPlay() {
+      timers.forEach(clearTimeout);
+      timers = [];
+      playBtn.setAttribute("aria-pressed", "false");
+      playBtn.textContent = "play the session";
+    }
+
+    function setState(id) {
+      if (confirmTimer) {
+        clearTimeout(confirmTimer);
+        confirmTimer = null;
+      }
+      stopPlay();
+      result.textContent = "";
+      if (id === "idle") job = null;
+      if (id === "working") job = { status: "running" };
+      if (id === "offline" && job) job = { status: "running" };
+      active = id;
+      render();
+    }
+
+    function play() {
+      if (playBtn.getAttribute("aria-pressed") === "true") {
+        stopPlay();
+        return;
+      }
+      if (confirmTimer) {
+        clearTimeout(confirmTimer);
+        confirmTimer = null;
+      }
+      result.textContent = "";
+      playBtn.setAttribute("aria-pressed", "true");
+      playBtn.textContent = "stop";
+      const steps = [
+        [0, "idle", false],
+        [1000, "connecting", false],
+        [2100, "listening", false],
+        [3400, "speaking", false],
+        [4800, "working", true],
+        [6300, "listening", true],
+        [7900, "confirm", true]
+      ];
+      for (const [delay, id, withJob] of steps) {
+        timers.push(setTimeout(() => {
+          if (!withJob && id !== "working") job = null;
+          if (id === "working" || withJob) job = { status: "running" };
+          active = id;
+          render();
+        }, delay));
+      }
+      timers.push(setTimeout(() => {
+        playBtn.setAttribute("aria-pressed", "false");
+        playBtn.textContent = "play the session";
+        timers = [];
+      }, 8100));
+    }
+
+    rail.addEventListener("click", (event) => {
+      const button = event.target.closest("button");
+      if (!button) return;
+      setState(button.dataset.state);
+    });
+
+    playBtn.addEventListener("click", play);
+
+    document.getElementById("say-confirm").addEventListener("click", () => {
+      stopPlay();
+      active = "working";
+      job = job;
+      result.textContent = "Working on that.";
+      render();
+      confirmTimer = setTimeout(() => {
+        active = "listening";
+        result.textContent = "Submitted to Messages. That is not the same as delivered.";
+        render();
+        confirmTimer = null;
+      }, 900);
+    });
+
+    document.getElementById("say-cancel").addEventListener("click", () => {
+      stopPlay();
+      if (confirmTimer) {
+        clearTimeout(confirmTimer);
+        confirmTimer = null;
+      }
+      active = "listening";
+      result.textContent = "Cancelled. Nothing was sent.";
+      render();
+    });
+
+    document.addEventListener("keydown", (event) => {
+      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      const index = Number(event.key) - 1;
+      if (index >= 0 && index < order.length) {
+        setState(order[index]);
+        return;
+      }
+      if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+      if (event.target.closest("button")) return;
+      const sections = [...document.querySelectorAll("main section")];
+      const current = sections.findIndex((section) => {
+        const box = section.getBoundingClientRect();
+        return box.top >= -40 && box.top < window.innerHeight * 0.5;
+      });
+      const start = current === -1 ? 0 : current;
+      const next = event.key === "ArrowDown"
+        ? Math.min(sections.length - 1, start + 1)
+        : Math.max(0, start - 1);
+      if (next !== start) {
+        event.preventDefault();
+        sections[next].scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "start" });
+      }
+    });
+
+    const sceneObserver = new IntersectionObserver((entries) => {
+      const visible = entries
+        .filter((entry) => entry.isIntersecting)
+        .sort((a, b) => b.intersectionRatio - a.intersectionRatio)[0];
+      if (!visible) return;
+      document.body.dataset.scene = visible.target.dataset.scene;
+      for (const link of document.querySelectorAll(".dots a")) {
+        link.setAttribute("aria-current", link.getAttribute("href") === "#" + visible.target.id ? "true" : "false");
+      }
+    }, { threshold: [0.35, 0.6] });
+    for (const section of document.querySelectorAll("main section")) sceneObserver.observe(section);
+
+    render();
+
+    const requested = new URLSearchParams(location.search).get("state");
+    if (requested && STATES[requested]) {
+      setState(requested);
+      if (new URLSearchParams(location.search).get("job") === "1" && requested !== "idle") {
+        job = { status: "running" };
+        render();
+      }
+    }
+
+    if (location.hash) {
+      const hashTarget = document.querySelector(location.hash);
+      if (hashTarget) hashTarget.scrollIntoView({ behavior: "auto", block: "start" });
+    }
+  </script>
+</body>
+</html>
