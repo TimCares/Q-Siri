@@ -26,8 +26,15 @@ export const CALENDAR_CREATE_SCRIPT = `on run argv
   set hours of endDate to (item 10 of argv) as integer
   set minutes of endDate to (item 11 of argv) as integer
   set seconds of endDate to 0
+  if application "Calendar" is not running then
+    do shell script "/usr/bin/open -g -a Calendar"
+    repeat 50 times
+      if application "Calendar" is running then exit repeat
+      delay 0.2
+    end repeat
+    delay 1
+  end if
   tell application "Calendar"
-    launch
     set chosenName to ""
     if (count of (calendars whose name is "Calendar" and writable is true)) > 0 then
       set chosenName to "Calendar"

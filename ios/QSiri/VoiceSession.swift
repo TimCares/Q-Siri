@@ -1551,6 +1551,9 @@ final class VoiceSession: ObservableObject {
             }
             return "The request finished without a local file."
         case "failed":
+            if let error = job.error, !error.isEmpty {
+                return "The request failed on the Mac: \(error)"
+            }
             return "The request failed. No file path."
         case "cancelled":
             return OpenStop.stoppedLine
