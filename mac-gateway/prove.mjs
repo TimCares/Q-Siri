@@ -289,6 +289,23 @@ async function main() {
     assert(calendarLookup.status === 404, 'rejected calendar command created a job');
     evidence.scenarios.calendarCreateRequiresConfirmation = true;
 
+    assert(gateway.info.notesCommand === true, 'notes command was not loaded');
+    assert(gateway.info.remindersCommand === true, 'reminders command was not loaded');
+    assert(gateway.info.mailCommand === true, 'mail command was not loaded');
+    const unconfirmed = [
+      ['note-unconfirmed', 'notes.create', { title: 'not created', text: 'leave this unwritten' }],
+      ['reminder-unconfirmed', 'reminders.create', { title: 'not created' }],
+      ['reminder-time-unconfirmed', 'reminders.create', { title: 'not created', when: '2026-11-29T16:00' }],
+      ['mail-unconfirmed', 'mail.send', { recipient: 'Luca Meier', subject: 'not sent', text: 'leave this unsent' }],
+    ];
+    for (const [key, command, args] of unconfirmed) {
+      const refused = await request(base, 'POST', '/v1/commands', { key, command, args: { ...args, confirmed: false } });
+      const lookup = await request(base, 'GET', `/v1/jobs?requestKey=${encodeURIComponent(key)}`);
+      assert(refused.status === 400 && refused.json.error.includes('confirmation'), `${command} without a yes was accepted`);
+      assert(lookup.status === 404, `${command} without a yes created a job`);
+    }
+    evidence.scenarios.notesMailRemindersRequireConfirmation = true;
+
     const created = await request(base, 'POST', '/v1/commands', { key: 'ping-1', command: 'test.ping', args: {} });
     assert(created.status === 201, 'first ping was not created');
     const ping = await untilJob(base, created.json.job.id, (job) => job.status === 'completed');

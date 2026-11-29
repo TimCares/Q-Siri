@@ -142,6 +142,9 @@ Confirmations are a **state**, not a tone. Enter **Awaiting confirmation**, bind
 | Read-only / weather / status | No | — |
 | Queue a long Mac job (build site) | Soft confirm or clear acknowledge | Job intent + that it runs on the Mac |
 | Send a message / irreversible side effect | **Hard confirm** (when that capability is in scope) | Who it is for, and what it should say. The voice writes the wording and does not read that draft back. |
+| Create a note | **Hard confirm** | Title and text. One yes creates that note once. |
+| Create a reminder | **Hard confirm** | Title, and the time when one was given. Do not invent a time. |
+| Send email | **Hard confirm** | Who it is for, the subject, and the text. A named person is looked up like an iMessage. Several matches or nobody matching sends nothing. Do not say the message was received. |
 | Cancel a running job | Soft confirm if job is long | Job label / ID |
 | Purchases, live desktop control, Peekaboo | **Out of scope** — refuse | — |
 
@@ -165,6 +168,9 @@ Confirmations are a **state**, not a tone. Enter **Awaiting confirmation**, bind
 
 - Soft job: “I’ll start a small site build on your Mac. OK to queue that?”
 - Hard side effect (when enabled): “Send ‘Running late by 10’ to Alex Test? Say confirm to send.”
+- Note: “Note titled Packing list: Passport and adapter. Should I add that?”
+- Reminder: “Reminder to call the dentist at 4. Should I add that?” A reminder with no time is read back without a time.
+- Email: “Email Luca Meier, subject Thursday: I can meet at four. Should I send that?” After Mail accepts it, say that. Do not say it was received.
 - Refuse out-of-scope: “I can’t control the desktop or make purchases in this demo.”
 
 ---

@@ -2,7 +2,7 @@
 
 Minimal authenticated command gateway for Q-Siri. The phone submits a test command, reads durable job status and events, and cancels work. A long fixture does not block the next request. Repeating the same request key observes the original job and does not run it again.
 
-This directory is the phone's command path to the Mac. It can send one confirmed iMessage to a contact Tim names. The voice writes the draft after he says yes. If nobody matches, or several people match, nothing is sent and Messages is not called. Other `messages.*` commands are still rejected, and no job row is created for a refusal. It can also ask Calendar to create one event after the title, start, and end have been confirmed. Tailscale is unchanged.
+This directory is the phone's command path to the Mac. It can send one confirmed iMessage to a contact Tim names. The voice writes the draft after he says yes. If nobody matches, or several people match, nothing is sent and Messages is not called. Other `messages.*` commands are still rejected, and no job row is created for a refusal. It can also ask Calendar to create one event after the title, start, and end have been confirmed. After the same kind of spoken yes, it can create one note, create one reminder, or send one email. A missing yes does none of those. Tailscale is unchanged.
 
 Job rules follow the [CAR-4](https://github.com/TimCares/Q-Siri/tree/car-4/runtime-experiment/experiments/omp-runtime) durable controller: write the intent before work starts, keep a cancelling job until the worker settles, and do not replay leftover work after the process dies. Nothing here imports `experiments/omp-runtime/`.
 
@@ -104,6 +104,24 @@ Check the confirmation gate without creating an event:
 node --test mac-gateway/test-calendar-create.mjs
 ```
 
+## One confirmed note, reminder, or email
+
+The voice asks for whatever is still missing, repeats that action, and waits. Only a yes for that same action submits it, and that yes does it once. A later note, reminder, or email needs its own repeat and its own yes. The voice says the Mac's result. It does not say an email was received.
+
+- A note needs a title and the text. The phone then submits `notes.create` with `confirmed: true`.
+- A reminder needs a title. A time is included only when he gave one, as an ISO-8601 datetime on `reminders.create`. No time is invented.
+- An email needs who it is for, a subject, and the text. The phone submits `mail.send` with `confirmed: true`. A person's name is looked up in Contacts the same way an iMessage is. One match is used, and the address has to be an email. Several matches name those people and send nothing. Nobody matching sends nothing.
+
+The ready line includes `"notesCommand":true`, `"remindersCommand":true`, and `"mailCommand":true`. Restart the gateway after this build so those commands are loaded. Rebuild the iPhone app so the voice session includes `create_note`, `create_reminder`, and `send_mail`.
+
+The first real note, reminder, or email can raise a permission prompt for the app that launched the gateway, asking to control Notes, Reminders, or Mail. A named recipient can also ask to control Contacts. Allow the prompt for that app. Do not grant Full Disk Access.
+
+This local check does not create a note, create a reminder, or send mail. It uses stand-in apps and a fixture address book:
+
+```sh
+node --test mac-gateway/test-notes-mail-reminders.mjs
+```
+
 ## One confirmed iMessage
 
 The voice does not ask Tim to dictate the text. He names a person and what the message is for, for example asking Luca how he is today. The voice says that back in one short sentence and waits. After he says yes, the voice writes a natural message and the phone submits `messages.send` with that draft, the name he said, and `confirmed: true`. The Mac looks that name up in Contacts. One match is sent through Messages' own `send` command on the iMessage account. A return from `send` means Messages accepted the request. The voice says that. It does not say the other person received it, and it does not read the draft word for word.
@@ -202,8 +220,8 @@ All routes require `Authorization: Bearer <token>`.
 | `GET /v1/jobs?requestKey=` | Same record when the phone still has the key and lost the id. |
 | `GET /v1/events?after=&jobId=` | Events with `seq` greater than `after`, up to 256. Continue from `nextAfter`. |
 | `POST /v1/jobs/:id/cancel` | Queued work becomes `cancelled` without running. Running work becomes `cancelling`, then `cancelled`. |
-| `GET /v1/open-requests` | Every open request that is still queued, running, or stopping, oldest first. Each item is `id`, `status`, `summary`, and `createdAt`. The summary is a short status, not a result, and it has no file path. A ping, the weather, a message, and a calendar event are not included. A finished open request is not included. |
-| `POST /v1/open-requests/:id/cancel` | Stops that open request. An empty body only. A running worker is aborted and the job becomes `cancelled`. The job folder stays. A second cancel does not run it again. A finished job keeps its result. An unknown id is `404` and creates no job. Weather, a message, and a calendar event are `409` and stay as they were. |
+| `GET /v1/open-requests` | Every open request that is still queued, running, or stopping, oldest first. Each item is `id`, `status`, `summary`, and `createdAt`. The summary is a short status, not a result, and it has no file path. A ping, the weather, a message, a calendar event, a note, a reminder, and an email are not included. A finished open request is not included. |
+| `POST /v1/open-requests/:id/cancel` | Stops that open request. An empty body only. A running worker is aborted and the job becomes `cancelled`. The job folder stays. A second cancel does not run it again. A finished job keeps its result. An unknown id is `404` and creates no job. Weather, a message, a calendar event, a note, a reminder, and an email are `409` and stay as they were. |
 
 Commands:
 
@@ -213,6 +231,9 @@ Commands:
 - `weather.current` with `{ "location" }` returns `{ location, temperatureC, temperatureF, condition, windKmph, humidity }` from `wttr.in`. An empty location is `400` and creates no job. A downstream failure fails the job.
 - `messages.send` with `{ "recipient", "text", "confirmed": true }` looks `recipient` up in Contacts and sends `text` on iMessage when one contact matches. `text` is the draft the voice wrote. The result `{ "accepted": true, "service": "iMessage", "receivedByOtherPerson": false }` means Messages accepted the request. While `confirmed` is not true, nobody matches, or several people match, the response is `400` and no job is created.
 - `calendar.create` with `{ "title", "start", "end", "confirmed": true }` asks Calendar to make one event. `start` and `end` are ISO-8601 datetimes. A missing offset uses this Mac's local time. The result `{ "created": true, "calendar", "eventId", "title", "start", "end" }` means Calendar made that event. `{ "alreadyPresent": true }` means that request key was already on the calendar, so Calendar was not asked to make another. While `confirmed` is not true, the response is `400` and no job is created. The same request key returns that job and does not make a second event.
+- `notes.create` with `{ "title", "text", "confirmed": true }` asks Notes to make one note. The result `{ "created": true, "noteId", "folder", "title" }` means Notes made it. While `confirmed` is not true, the response is `400` and no job is created. The same request key returns that job and does not make a second note.
+- `reminders.create` with `{ "title", "confirmed": true }` asks Reminders to make one reminder. Add `"when"` only when a time was given. `when` is an ISO-8601 datetime, and a missing offset uses this Mac's local time. The result includes `created`, `reminderId`, `list`, and `title`, plus `when` when a time was given. While `confirmed` is not true, the response is `400` and no job is created. The same request key does not make a second reminder.
+- `mail.send` with `{ "recipient", "subject", "text", "confirmed": true }` looks `recipient` up in Contacts the same way `messages.send` does, then asks Mail to send that one email when one contact has an email address. The result `{ "accepted": true, "received": false, "recipient", "address", "subject" }` means Mail accepted the request. `received` stays false. While `confirmed` is not true, nobody matches, several people match, or the match has no email address, the response is `400` and no job is created. The same request key does not send a second time.
 - `open.request` with `{ "text" }` hands those words to pinned oh-my-pi 19.2.1 through Bun 1.4.5. Set `QSIRI_OMP_ROOT` to the existing install. The worker does not install or upgrade it. The worker is given read, write, a shell, and web search, and the shell starts in `jobs/<job-id>/`. The agent's own limit is 14 minutes. The process is killed after 15 minutes if it has not finished, and that kill is a failure. Files stay under `jobs/<job-id>/`. `GET /v1/open-requests` lists the ones still queued, running, or stopping, including ones started earlier. While the worker runs, `progress` is a short status line, plus a step or percent only when the worker sends one. The job stays `running` until the worker process finishes. The phone keeps that job id. If the connection drops, the next check is `GET /v1/jobs/:id` and does not submit the words again. If this process restarts while that job is `running` or `cancelling`, the same read is `interrupted`, `executionCount` is unchanged, the worker is not started again, and the job folder stays. No file is added. A job that was `queued` can run after that restart. A new voice session reads that same id while it is still running. A new spoken request with different words starts its own job while that one is still running. The first job keeps running. A finished job is left finished, and a later new request can start. `POST /v1/open-requests/:id/cancel` aborts that worker. The status becomes `cancelled`, the folder stays, and a write outside it stays refused. The same id stops once. A second cancel does not start the worker again. Cancelling a finished open request leaves its result. `previewPath` is included only when a file exists in that folder. A page is allowed there and is not required. The folder is not published.
 - Anything else, including other `messages.*` commands, is a `400` and creates no job.
 
@@ -220,7 +241,7 @@ Commands:
 
 Status values: `queued`, `running`, `cancelling`, `completed`, `failed`, `cancelled`, `interrupted`.
 
-`interrupted` means the gateway process died or was stopped while the job was running or cancelling. The next start keeps the row, leaves `executionCount` unchanged, and does not run it again. A job that was still queued can run. A finished job stays finished. This recovery does not send a message, create a calendar event, or call the weather service. Submit a new key for a new attempt of the interrupted job.
+`interrupted` means the gateway process died or was stopped while the job was running or cancelling. The next start keeps the row, leaves `executionCount` unchanged, and does not run it again. A job that was still queued can run. A finished job stays finished. This recovery does not send a message, create a calendar event, create a note, create a reminder, send mail, or call the weather service. Submit a new key for a new attempt of the interrupted job.
 
 Restart is the same start command. No new environment variable. Stop the process and start it again on the same state directory.
 
@@ -230,6 +251,7 @@ State is `mac-gateway/.state/jobs.sqlite` (WAL, synchronous FULL) unless `QSIRI_
 
 - One confirmed iMessage to one matching contact, through Messages' `send` command. The name is looked up in Contacts. Nobody matching, or more than one match, refuses before that command runs. No inbox read, no Full Disk Access, and no Messages window. A missing spoken yes refuses before Contacts or Messages is called.
 - One confirmed calendar event, through Calendar's own create. No calendar read command, no Shortcut, and no Full Disk Access. The first create can raise a permission prompt that names the app which launched the gateway. Allow that prompt. Do not grant any other access to get past it.
+- One confirmed note, through Notes' own create. One confirmed reminder, through Reminders' own create, with a time only when one was given. One confirmed email, through Mail's send, to one matching contact's email address. A missing spoken yes refuses before Notes, Reminders, Mail, or Contacts is called. Nobody matching, or more than one match, sends no mail. No inbox read and no Full Disk Access.
 - One Mac process owns the state directory.
 - Workers are cooperative. A future action has to honor cancel and must not block the Node event loop.
 - Crash recovery is process death (including `SIGKILL`), not a disk-failure or power-loss study.

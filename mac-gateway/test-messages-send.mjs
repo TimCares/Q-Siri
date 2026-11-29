@@ -299,6 +299,6 @@ test('the voice instructions draft the message and do not read it back', () => {
   assert.equal(source.includes('exact text'), false);
   const weather = source.match(/current_weather asks[\s\S]*?(?=\n\n    send_imessage)/);
   assert.match(weather[0], /Say only the temperature, condition, wind, and humidity/);
-  const calendar = source.match(/create_calendar_event asks[\s\S]*?(?=\n\n    open_request)/);
+  const calendar = source.match(/create_calendar_event asks[\s\S]*?(?=\n\n    create_note)/);
   assert.match(calendar[0], /Repeat that title, that start, and that end/);
 });

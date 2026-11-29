@@ -5,7 +5,10 @@ import { openLedger, resolveStateDir } from './ledger.mjs';
 import { createRuntime } from './runtime.mjs';
 import { createLiveMinter } from './live-token.mjs';
 import { createCalendar } from './calendar.mjs';
+import { createMailSender } from './mail.mjs';
 import { createMessagesSender } from './messages.mjs';
+import { createNotes } from './notes.mjs';
+import { createReminders } from './reminders.mjs';
 import { createOpenRequest } from './open-request.mjs';
 import { startServer } from './server.mjs';
 
@@ -60,9 +63,15 @@ const messages = createMessagesSender();
 const repoRoot = path.resolve(gatewayRoot, '..');
 const hindsightUrl = process.env.QSIRI_HINDSIGHT_URL ?? null;
 const calendar = createCalendar();
+const notes = createNotes();
+const reminders = createReminders();
+const mail = createMailSender();
 const runtime = createRuntime(ledger, {
   messages,
   calendar,
+  notes,
+  reminders,
+  mail,
   requests: createOpenRequest({ repoRoot, ompRoot: process.env.QSIRI_OMP_ROOT ?? '' }),
   hindsightUrl,
 });
@@ -85,6 +94,9 @@ server.on('listening', () => {
     geminiKeyConfigured: liveMinter.configured,
     imessageAddressBook: messages.usesAddressBook,
     calendarCommand: calendar.usesCalendarCommand,
+    notesCommand: notes.usesNotesCommand,
+    remindersCommand: reminders.usesRemindersCommand,
+    mailCommand: mail.usesMailCommand,
   }));
 });
 server.on('error', (error) => {

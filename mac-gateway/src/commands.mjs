@@ -133,6 +133,27 @@ export function parseCommand(command, rawArgs, context = {}) {
     originalRun = (prepared, signal) => messages.send(prepared, signal);
   } else if (/^messages(\.|$)/i.test(command)) {
     throw httpError(400, 'That Messages command is not enabled');
+  } else if (command === 'notes.create') {
+    const notes = context.notes;
+    if (!notes) throw httpError(400, 'Notes are not enabled');
+    parsedArgs = notes.prepare(rawArgs ?? {});
+    originalRun = (prepared, signal) => notes.create(prepared, signal);
+  } else if (/^notes(\.|$)/i.test(command)) {
+    throw httpError(400, 'That Notes command is not enabled');
+  } else if (command === 'reminders.create') {
+    const reminders = context.reminders;
+    if (!reminders) throw httpError(400, 'Reminders are not enabled');
+    parsedArgs = reminders.prepare(rawArgs ?? {});
+    originalRun = (prepared, signal) => reminders.create(prepared, signal);
+  } else if (/^reminders(\.|$)/i.test(command)) {
+    throw httpError(400, 'That Reminders command is not enabled');
+  } else if (command === 'mail.send') {
+    const mail = context.mail;
+    if (!mail) throw httpError(400, 'Mail is not enabled');
+    parsedArgs = mail.prepare(rawArgs ?? {});
+    originalRun = (prepared, signal) => mail.send(prepared, signal);
+  } else if (/^mail(\.|$)/i.test(command)) {
+    throw httpError(400, 'That Mail command is not enabled');
   } else if (command === 'open.request') {
     const requests = context.requests;
     if (!requests) throw httpError(400, 'Open requests are not enabled');

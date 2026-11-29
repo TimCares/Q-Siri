@@ -37,6 +37,33 @@ enum CreateCalendarEvent {
     }
 }
 
+enum CreateNote {
+    static let functionName = "create_note"
+    static let command = "notes.create"
+
+    static func requestKey(callID: String) -> String {
+        MacPing.requestKey(callID: callID)
+    }
+}
+
+enum CreateReminder {
+    static let functionName = "create_reminder"
+    static let command = "reminders.create"
+
+    static func requestKey(callID: String) -> String {
+        MacPing.requestKey(callID: callID)
+    }
+}
+
+enum SendMail {
+    static let functionName = "send_mail"
+    static let command = "mail.send"
+
+    static func requestKey(callID: String) -> String {
+        MacPing.requestKey(callID: callID)
+    }
+}
+
 enum OpenList {
     static let functionName = "list_open_requests"
 }
@@ -221,10 +248,27 @@ struct GatewayJob {
     var resultLine: String {
         guard let object = result as? [String: Any] else { return "No result field." }
         if object["accepted"] as? Bool == true {
+            if command == SendMail.command {
+                let who = object["recipient"] as? String ?? "that person"
+                let subject = object["subject"] as? String ?? ""
+                if subject.isEmpty {
+                    return "Mail accepted the request for \(who). That does not mean it was received."
+                }
+                return "Mail accepted the request for \(who), subject \(subject). That does not mean it was received."
+            }
             return "Messages accepted the request. That does not mean the other person received it."
         }
         if object["created"] as? Bool == true {
-            let title = object["title"] as? String ?? "the event"
+            let title = object["title"] as? String ?? "the item"
+            if command == CreateNote.command {
+                return "Notes created \(title)."
+            }
+            if command == CreateReminder.command {
+                if let when = object["when"] as? String, !when.isEmpty {
+                    return "Reminders created \(title) for \(when)."
+                }
+                return "Reminders created \(title)."
+            }
             return "Calendar created \(title)."
         }
         if object["pong"] as? Bool == true { return "Result: pong true." }
@@ -340,6 +384,39 @@ final class GatewayEndpoint {
         return try await poll(job)
     }
 
+    /// Submits one confirmed note. The same request key always returns the original job.
+    func runNote(requestKey: String, title: String, text: String) async throws -> GatewayJob {
+        let job: GatewayJob
+        do {
+            job = try await submitNote(requestKey: requestKey, title: title, text: text)
+        } catch GatewayError.unreachable {
+            job = try await submitNote(requestKey: requestKey, title: title, text: text)
+        }
+        return try await poll(job, seconds: 45)
+    }
+
+    /// Submits one confirmed reminder. The same request key always returns the original job.
+    func runReminder(requestKey: String, title: String, when: String) async throws -> GatewayJob {
+        let job: GatewayJob
+        do {
+            job = try await submitReminder(requestKey: requestKey, title: title, when: when)
+        } catch GatewayError.unreachable {
+            job = try await submitReminder(requestKey: requestKey, title: title, when: when)
+        }
+        return try await poll(job, seconds: 45)
+    }
+
+    /// Submits one confirmed email. The same request key always returns the original job.
+    func runMail(requestKey: String, recipient: String, subject: String, text: String) async throws -> GatewayJob {
+        let job: GatewayJob
+        do {
+            job = try await submitMail(requestKey: requestKey, recipient: recipient, subject: subject, text: text)
+        } catch GatewayError.unreachable {
+            job = try await submitMail(requestKey: requestKey, recipient: recipient, subject: subject, text: text)
+        }
+        return try await poll(job, seconds: 45)
+    }
+
     /// Submits one confirmed calendar event. The same request key always returns the original job.
     func runCreate(requestKey: String, title: String, start: String, end: String) async throws -> GatewayJob {
         let job: GatewayJob
@@ -438,6 +515,68 @@ final class GatewayEndpoint {
                 "command": SendIMessage.command,
                 "args": [
                     "recipient": recipient,
+                    "text": text,
+                    "confirmed": true,
+                ],
+            ]
+        )
+        guard status == 200 || status == 201, let job = GatewayJob.parse(envelope: payload) else {
+            throw failure(status: status, payload: payload, mint: false)
+        }
+        return job
+    }
+
+    private func submitNote(requestKey: String, title: String, text: String) async throws -> GatewayJob {
+        let (status, payload) = try await send(
+            method: "POST",
+            path: "/v1/commands",
+            body: [
+                "key": requestKey,
+                "command": CreateNote.command,
+                "args": [
+                    "title": title,
+                    "text": text,
+                    "confirmed": true,
+                ],
+            ]
+        )
+        guard status == 200 || status == 201, let job = GatewayJob.parse(envelope: payload) else {
+            throw failure(status: status, payload: payload, mint: false)
+        }
+        return job
+    }
+
+    private func submitReminder(requestKey: String, title: String, when: String) async throws -> GatewayJob {
+        var args: [String: Any] = [
+            "title": title,
+            "confirmed": true,
+        ]
+        if !when.isEmpty { args["when"] = when }
+        let (status, payload) = try await send(
+            method: "POST",
+            path: "/v1/commands",
+            body: [
+                "key": requestKey,
+                "command": CreateReminder.command,
+                "args": args,
+            ]
+        )
+        guard status == 200 || status == 201, let job = GatewayJob.parse(envelope: payload) else {
+            throw failure(status: status, payload: payload, mint: false)
+        }
+        return job
+    }
+
+    private func submitMail(requestKey: String, recipient: String, subject: String, text: String) async throws -> GatewayJob {
+        let (status, payload) = try await send(
+            method: "POST",
+            path: "/v1/commands",
+            body: [
+                "key": requestKey,
+                "command": SendMail.command,
+                "args": [
+                    "recipient": recipient,
+                    "subject": subject,
                     "text": text,
                     "confirmed": true,
                 ],

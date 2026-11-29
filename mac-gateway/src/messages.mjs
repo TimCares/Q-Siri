@@ -134,7 +134,16 @@ export function chooseHandle(entries) {
   return '';
 }
 
-export function peopleFromContactLines(text) {
+export function chooseEmail(entries) {
+  for (const entry of entries ?? []) {
+    const normalized = normalizeHandle(entry?.value);
+    if (entry?.kind === 'email' && handleKind(normalized) === 'email') return normalized;
+  }
+  return '';
+}
+
+export function peopleFromContactLines(text, options = {}) {
+  const preferEmail = options.prefer === 'email';
   const grouped = new Map();
   for (const line of String(text ?? '').split(/\r?\n/)) {
     if (!line.trim()) continue;
@@ -148,7 +157,8 @@ export function peopleFromContactLines(text) {
   }
   const people = [];
   for (const [id, group] of grouped) {
-    people.push({ id, name: group.name, handle: chooseHandle(group.entries) });
+    const handle = preferEmail ? chooseEmail(group.entries) : chooseHandle(group.entries);
+    people.push({ id, name: group.name, handle });
   }
   return people;
 }
@@ -192,17 +202,18 @@ function runOsascript(command, args) {
   });
 }
 
-export function loadAddressBook(query, run = runOsascript) {
+export function loadAddressBook(query, run = runOsascript, options = {}) {
+  const execute = typeof run === 'function' ? run : runOsascript;
   const name = typeof query === 'string' ? query.trim() : '';
   if (!name) return [];
   let stdout;
   try {
-    stdout = run('osascript', ['-e', CONTACTS_LOOKUP_SCRIPT, name]);
+    stdout = execute('osascript', ['-e', CONTACTS_LOOKUP_SCRIPT, name]);
   } catch (error) {
     if (error?.statusCode) throw error;
     throw httpError(400, 'Contacts could not be read. Nothing was sent.');
   }
-  return peopleFromContactLines(stdout);
+  return peopleFromContactLines(stdout, options);
 }
 
 function fixtureFromContact(contact) {
