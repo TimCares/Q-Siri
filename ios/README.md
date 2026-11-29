@@ -8,8 +8,8 @@ Use this path when the Mac gateway is already running. Full gateway install: [`m
 
 1. On the Mac, export `QSIRI_GATEWAY_TOKEN` and `QSIRI_GEMINI_API_KEY`, then start `node mac-gateway/src/cli.mjs`. The ready line should include `"geminiKeyConfigured":true`. Publish it with `tailscale serve` as in the gateway notes. The phone uses the `https://….ts.net` origin.
 2. Open this project in Xcode, select the iPhone, and Run.
-3. Enter the gateway URL and the gateway bearer. Leave the fallback session token empty. Tap Start. The Mac mints the Live credential; the Gemini key is not pasted into the phone.
-4. When the status says Listening, say “Ping the Mac.” The line under the status must match the gateway: `Result: pong true` and `Ran 1 time`. The spoken reply should match that line. If the Mac is unreachable, the line says so.
+3. Open settings (the slider button, top right) and enter the gateway URL and the gateway bearer. Leave the fallback session token empty. Close settings and tap Start conversation. The Mac mints the Live credential; the Gemini key is not pasted into the phone.
+4. When the screen says Listening, say “Ping the Mac.” The job card must match the gateway: `Result: pong true` and `Ran 1 time`. The spoken reply should match that line. If the Mac is unreachable, the card says so.
 
 If both gateway fields are empty, Start still accepts a pasted token from `python3 ios/tools/mint_token.py`. That fallback does not call the Mac. Filling in only one gateway field is refused.
 
@@ -101,6 +101,16 @@ python3 -m unittest discover -s ios/tools -p 'test_*.py'
 ```
 
 The current agent sandbox prevents Xcode loading CoreSimulator and prevents direct Swift type-checking. A successful local build and signed-device launch are still required.
+
+## Screen states in the Simulator
+
+A Debug build can show one screen state without a gateway, for layout checks and screenshots. Launch with `-layoutDemo` and one of `idle`, `connecting`, `listening`, `speaking`, `job-running`, `job-failed`, `stopped`, `stopped-error`:
+
+```bash
+xcrun simctl launch booted labs.cares.QSiriPrototype -layoutDemo job-failed
+```
+
+Release builds ignore the flag. The runtime line and logs are in settings, not on the main screen.
 
 ## Behavior and deliberate limits
 
