@@ -126,7 +126,12 @@ export function parseCommand(command, rawArgs, context = {}) {
   let parsedArgs;
   let originalRun;
 
-  if (command === 'messages.send') {
+  if (command === 'contacts.lookup') {
+    const messages = context.messages;
+    if (!messages?.lookup) throw httpError(400, 'Contacts are not enabled');
+    parsedArgs = messages.prepareLookup(rawArgs ?? {});
+    originalRun = (prepared, signal) => messages.lookup(prepared, signal);
+  } else if (command === 'messages.send') {
     const messages = context.messages;
     if (!messages) throw httpError(400, 'Messages are not enabled');
     parsedArgs = messages.prepare(rawArgs ?? {});

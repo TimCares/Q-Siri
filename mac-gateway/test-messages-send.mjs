@@ -8,22 +8,30 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { openLedger, resolveStateDir } from './src/ledger.mjs';
 import {
+  CONTACTS_ID_SCRIPT,
   CONTACTS_LOOKUP_SCRIPT,
+  loadAddressBook,
+  peopleFromContactLines,
+} from './src/contacts.mjs';
+import {
   MESSAGES_SEND_SCRIPT,
   createMessagesSender,
   invokeMessagesSend,
-  loadAddressBook,
-  peopleFromContactLines,
 } from './src/messages.mjs';
 import { createRuntime } from './src/runtime.mjs';
 
 const LUCA_HANDLE = '+15551112222';
 const OTHER_LUCA_HANDLE = '+15553334444';
+const WORK_EMAIL = 'luca.work@example.invalid';
 const DRAFT = 'Hey Luca, how are you doing today?';
 const CONTACTS = [
   { id: 'luca-meier', name: 'Luca Meier', handle: LUCA_HANDLE },
   { id: 'luca-schmidt', name: 'Luca Schmidt', handle: OTHER_LUCA_HANDLE },
   { id: 'anna', name: 'Anna Klein', handle: 'anna@example.invalid' },
+];
+const SAME_NAME = [
+  { id: 'luca-mobile', name: 'Luca', handle: LUCA_HANDLE },
+  { id: 'luca-work', name: 'Luca', handle: WORK_EMAIL },
 ];
 
 function delay(ms) {
@@ -80,7 +88,7 @@ test('a missing yes refuses the draft before lookup or send', async () => {
   assert.equal(sender.usesMessagesCommand, false);
   assert.throws(
     () => sender.prepare({
-      recipient: 'Luca Meier',
+      contactId: 'luca-meier',
       text: DRAFT,
       confirmed: false,
     }),
@@ -94,7 +102,7 @@ test('a missing yes refuses the draft before lookup or send', async () => {
       () => runtime.submit({
         key: 'unconfirmed-1',
         command: 'messages.send',
-        args: { recipient: 'Luca Meier', text: DRAFT, confirmed: false },
+        args: { contactId: 'luca-meier', text: DRAFT, confirmed: false },
       }),
       /Spoken confirmation/,
     );
@@ -102,7 +110,7 @@ test('a missing yes refuses the draft before lookup or send', async () => {
       () => runtime.submit({
         key: 'later-message',
         command: 'messages.send',
-        args: { recipient: 'Anna Klein', text: 'See you tomorrow.', confirmed: false },
+        args: { contactId: 'anna', text: 'See you tomorrow.', confirmed: false },
       }),
       /Spoken confirmation/,
     );
@@ -121,22 +129,23 @@ test('one matching contact hands the draft to the sender and the same yes does n
     return acceptedResult();
   }, lookupCalls);
   const prepared = sender.prepare({
-    recipient: '  Luca Meier ',
+    contactId: '  luca-meier ',
     text: DRAFT,
     confirmed: true,
   });
-  assert.equal(prepared.recipient, 'Luca Meier');
+  assert.equal(prepared.contactId, 'luca-meier');
   assert.equal(prepared.contactName, 'Luca Meier');
+  assert.equal(prepared.label, `Luca Meier, ${LUCA_HANDLE}`);
   assert.equal(prepared.handle, LUCA_HANDLE);
   assert.equal(prepared.text, DRAFT);
   assert.deepEqual(sender.prepare(prepared), prepared);
-  assert.deepEqual(lookupCalls, ['Luca Meier', 'Luca Meier']);
+  assert.deepEqual(lookupCalls, []);
 
   await withRuntime(sender, async (runtime) => {
     const created = runtime.submit({
       key: 'draft-1',
       command: 'messages.send',
-      args: { recipient: 'Luca Meier', text: DRAFT, confirmed: true },
+      args: { contactId: 'luca-meier', text: DRAFT, confirmed: true },
     });
     assert.equal(created.created, true);
     const job = await until(runtime, created.job.id);
@@ -153,7 +162,7 @@ test('one matching contact hands the draft to the sender and the same yes does n
     const replay = runtime.submit({
       key: 'draft-1',
       command: 'messages.send',
-      args: { recipient: 'Luca Meier', text: DRAFT, confirmed: true },
+      args: { contactId: 'luca-meier', text: DRAFT, confirmed: true },
     });
     assert.equal(replay.created, false);
     assert.equal(replay.job.id, created.job.id);
@@ -162,7 +171,103 @@ test('one matching contact hands the draft to the sender and the same yes does n
   });
 });
 
-test('several matches and nobody matching send nothing', async () => {
+test('a fixture address book with two entries for one name returns both and texts nobody', async () => {
+  const handed = [];
+  const sender = createMessagesSender({
+    contacts: SAME_NAME,
+    invoke: async (prepared) => {
+      handed.push(prepared);
+      return acceptedResult();
+    },
+  });
+  assert.equal(sender.usesAddressBook, false);
+  assert.equal(sender.usesMessagesCommand, false);
+  await withRuntime(sender, async (runtime) => {
+    const lookedUp = runtime.submit({
+      key: 'lookup-luca',
+      command: 'contacts.lookup',
+      args: { name: 'Luca' },
+    });
+    const found = await until(runtime, lookedUp.job.id);
+    assert.equal(found.status, 'completed');
+    assert.equal(found.executionCount, 1);
+    assert.equal(found.result.count, 2);
+    assert.equal(found.result.query, 'Luca');
+    assert.deepEqual(found.result.matches, [
+      { id: 'luca-mobile', name: 'Luca', label: `Luca, ${LUCA_HANDLE}` },
+      { id: 'luca-work', name: 'Luca', label: `Luca, ${WORK_EMAIL}` },
+    ]);
+    assert.match(found.result.summary, /Several contacts match/);
+    assert.equal(JSON.stringify(found.result).includes(DRAFT), false);
+    assert.equal(found.result.summary.includes('error'), false);
+
+    const nobody = runtime.submit({
+      key: 'lookup-bob',
+      command: 'contacts.lookup',
+      args: { name: 'Bob' },
+    });
+    const missing = await until(runtime, nobody.job.id);
+    assert.equal(missing.status, 'completed');
+    assert.equal(missing.result.count, 0);
+    assert.deepEqual(missing.result.matches, []);
+    assert.equal(missing.result.summary, 'Nobody matches "Bob".');
+
+    assert.throws(
+      () => runtime.submit({
+        key: 'several-1',
+        command: 'messages.send',
+        args: { recipient: 'Luca', text: DRAFT, confirmed: true },
+      }),
+      /A name is not enough when several contacts match "Luca": Luca, \+15551112222; Luca, luca\.work@example\.invalid/,
+    );
+    assert.throws(
+      () => runtime.submit({
+        key: 'nobody-send',
+        command: 'messages.send',
+        args: { recipient: 'Bob', text: DRAFT, confirmed: true },
+      }),
+      /Nobody matches "Bob"/,
+    );
+    assert.equal(runtime.getJobByKey('several-1'), null);
+    assert.equal(runtime.getJobByKey('nobody-send'), null);
+    assert.deepEqual(handed, []);
+
+    const created = runtime.submit({
+      key: 'picked-luca',
+      command: 'messages.send',
+      args: { contactId: 'luca-work', text: DRAFT, confirmed: true },
+    });
+    const job = await until(runtime, created.job.id);
+    assert.equal(job.status, 'completed');
+    assert.equal(job.executionCount, 1);
+    assert.equal(job.result.accepted, true);
+    assert.equal(job.result.receivedByOtherPerson, false);
+    assert.equal(JSON.stringify(job.result).includes(DRAFT), false);
+    assert.deepEqual(handed, [{ recipient: WORK_EMAIL, text: DRAFT }]);
+
+    const replay = runtime.submit({
+      key: 'picked-luca',
+      command: 'messages.send',
+      args: { contactId: 'luca-work', text: DRAFT, confirmed: true },
+    });
+    assert.equal(replay.created, false);
+    assert.equal(replay.job.executionCount, 1);
+    assert.equal(handed.length, 1);
+
+    assert.throws(
+      () => runtime.submit({
+        key: 'later-message',
+        command: 'messages.send',
+        args: { contactId: 'luca-mobile', text: 'Different draft.', confirmed: false },
+      }),
+      /Spoken confirmation/,
+    );
+    assert.equal(runtime.getJobByKey('later-message'), null);
+    assert.equal(handed.length, 1);
+  });
+});
+
+test('several name matches and a disabled messages command send nothing', async () => {
   const handed = [];
   const sender = createMessagesSender({
     contacts: CONTACTS,
@@ -172,21 +277,25 @@ test('several matches and nobody matching send nothing', async () => {
     },
   });
   await withRuntime(sender, async (runtime) => {
+    const lookedUp = runtime.submit({
+      key: 'lookup-partial',
+      command: 'contacts.lookup',
+      args: { name: 'Luca' },
+    });
+    const found = await until(runtime, lookedUp.job.id);
+    assert.equal(found.status, 'completed');
+    assert.equal(found.result.count, 2);
+    assert.deepEqual(found.result.matches.map((match) => match.label), [
+      `Luca Meier, ${LUCA_HANDLE}`,
+      `Luca Schmidt, ${OTHER_LUCA_HANDLE}`,
+    ]);
     assert.throws(
       () => runtime.submit({
         key: 'several-1',
         command: 'messages.send',
         args: { recipient: 'Luca', text: DRAFT, confirmed: true },
       }),
-      /Several contacts match "Luca": Luca Meier, Luca Schmidt/,
-    );
-    assert.throws(
-      () => runtime.submit({
-        key: 'nobody-1',
-        command: 'messages.send',
-        args: { recipient: 'Bob', text: DRAFT, confirmed: true },
-      }),
-      /Nobody matches "Bob"/,
+      /A name is not enough when several contacts match "Luca"/,
     );
     assert.throws(
       () => runtime.submit({
@@ -197,7 +306,6 @@ test('several matches and nobody matching send nothing', async () => {
       /not enabled/,
     );
     assert.equal(runtime.getJobByKey('several-1'), null);
-    assert.equal(runtime.getJobByKey('nobody-1'), null);
     assert.equal(runtime.getJobByKey('read-1'), null);
     assert.deepEqual(handed, []);
   });
@@ -213,7 +321,7 @@ test('cancel before the sender starts does not hand off the draft', async () => 
     },
   });
   const prepared = sender.prepare({
-    recipient: 'Luca Meier',
+    contactId: 'luca-meier',
     text: DRAFT,
     confirmed: true,
   });
@@ -269,16 +377,45 @@ test('contact lookup parses fixture lines and does not run the script during thi
   assert.equal(CONTACTS_LOOKUP_SCRIPT.includes(DRAFT), false);
   assert.equal(/\bMessages\b|\bsend\b/i.test(CONTACTS_LOOKUP_SCRIPT), false);
   assert.deepEqual(people, [
-    { id: '1', name: 'Luca Meier', handle: LUCA_HANDLE },
-    { id: '2', name: 'Luca Schmidt', handle: OTHER_LUCA_HANDLE },
+    {
+      id: '1',
+      name: 'Luca Meier',
+      handle: LUCA_HANDLE,
+      phone: LUCA_HANDLE,
+      email: 'luca@example.invalid',
+      company: '',
+      label: `Luca Meier, ${LUCA_HANDLE}`,
+    },
+    {
+      id: '2',
+      name: 'Luca Schmidt',
+      handle: OTHER_LUCA_HANDLE,
+      phone: OTHER_LUCA_HANDLE,
+      email: '',
+      company: '',
+      label: `Luca Schmidt, ${OTHER_LUCA_HANDLE}`,
+    },
   ]);
   assert.deepEqual(peopleFromContactLines(''), []);
+  assert.deepEqual(peopleFromContactLines('9\tLuca\tcompany\t\tNorthwind'), [
+    {
+      id: '9',
+      name: 'Luca',
+      handle: '',
+      phone: '',
+      email: '',
+      company: 'Northwind',
+      label: 'Luca, Northwind',
+    },
+  ]);
 
   const dir = mkdtempSync(path.join(tmpdir(), 'qsiri-contacts-'));
   try {
-    const source = path.join(dir, 'lookup.applescript');
-    writeFileSync(source, CONTACTS_LOOKUP_SCRIPT);
-    execFileSync('osacompile', ['-o', path.join(dir, 'lookup.scpt'), source], { stdio: 'ignore' });
+    writeFileSync(path.join(dir, 'lookup.applescript'), CONTACTS_LOOKUP_SCRIPT);
+    writeFileSync(path.join(dir, 'id.applescript'), CONTACTS_ID_SCRIPT);
+    execFileSync('osacompile', ['-o', path.join(dir, 'lookup.scpt'), path.join(dir, 'lookup.applescript')], { stdio: 'ignore' });
+    execFileSync('osacompile', ['-o', path.join(dir, 'id.scpt'), path.join(dir, 'id.applescript')], { stdio: 'ignore' });
+    assert.equal(/\bMessages\b|\bsend\b/i.test(CONTACTS_ID_SCRIPT), false);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -286,6 +423,12 @@ test('contact lookup parses fixture lines and does not run the script during thi
 
 test('the voice instructions draft the message and do not read it back', () => {
   const source = readFileSync(path.resolve(gatewayRoot, '../ios/QSiri/VoiceSession.swift'), 'utf8');
+  const lookup = source.match(/lookup_contact finds[\s\S]*?(?=\n\n    send_imessage)/);
+  assert.ok(lookup, 'lookup_contact instruction is missing');
+  assert.match(lookup[0], /does not send/);
+  assert.match(lookup[0], /Several matches are a normal result/);
+  assert.match(lookup[0], /Mail later/);
+  assert.match(lookup[0], /If nobody matches, say so/);
   const paragraph = source.match(/send_imessage asks[\s\S]*?(?=\n\n    create_calendar_event)/);
   assert.ok(paragraph, 'send_imessage instruction is missing');
   const instruction = paragraph[0];
@@ -293,11 +436,14 @@ test('the voice instructions draft the message and do not read it back', () => {
   assert.match(instruction, /Do not read a drafted message word for word/);
   assert.match(instruction, /If nobody matches, say so and send nothing/);
   assert.match(instruction, /ask which one and send nothing/);
+  assert.match(instruction, /call send_imessage once with that contact's id/);
+  assert.match(instruction, /A name alone is not enough when more than one entry matches/);
   assert.match(instruction, /Do not say the other person received it/);
   assert.equal(instruction.includes('exact text'), false);
-  assert.match(source, /The natural message you wrote after he said yes/);
+  assert.equal(instruction.includes("that person's name"), false);
+  assert.match(source, /The contact id from lookup_contact/);
   assert.equal(source.includes('exact text'), false);
-  const weather = source.match(/current_weather asks[\s\S]*?(?=\n\n    send_imessage)/);
+  const weather = source.match(/current_weather asks[\s\S]*?(?=\n\n    lookup_contact)/);
   assert.match(weather[0], /Say only the temperature, condition, wind, and humidity/);
   const calendar = source.match(/create_calendar_event asks[\s\S]*?(?=\n\n    open_request)/);
   assert.match(calendar[0], /Repeat that title, that start, and that end/);

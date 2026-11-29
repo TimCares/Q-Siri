@@ -259,7 +259,7 @@ test('stopping an open request does not cancel weather, a message, or a calendar
       const message = runtime.submit({
         key: 'message-keep',
         command: 'messages.send',
-        args: { recipient: 'person@example.com', text: 'Hello', confirmed: true },
+        args: { contactId: 'fixture', text: 'Hello', confirmed: true },
       });
       for (let attempt = 0; attempt < 40; attempt += 1) {
         if (runtime.getJob(weather.job.id).status === 'running' && sends === 1) break;

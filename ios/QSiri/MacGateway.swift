@@ -10,6 +10,15 @@ enum GatewayError: Error {
     case commandRejected(String)
 }
 
+enum LookupContact {
+    static let functionName = "lookup_contact"
+    static let command = "contacts.lookup"
+
+    static func requestKey(callID: String) -> String {
+        MacPing.requestKey(callID: callID)
+    }
+}
+
 enum SendIMessage {
     static let functionName = "send_imessage"
     static let command = "messages.send"
@@ -329,13 +338,24 @@ final class GatewayEndpoint {
         return token
     }
 
-    /// Submits one confirmed iMessage. The same request key always returns the original job.
-    func runSend(requestKey: String, recipient: String, text: String) async throws -> GatewayJob {
+    /// Reads matching contacts. The same request key always returns the original job. This does not send.
+    func runLookup(requestKey: String, name: String) async throws -> GatewayJob {
         let job: GatewayJob
         do {
-            job = try await submitSend(requestKey: requestKey, recipient: recipient, text: text)
+            job = try await submitLookup(requestKey: requestKey, name: name)
         } catch GatewayError.unreachable {
-            job = try await submitSend(requestKey: requestKey, recipient: recipient, text: text)
+            job = try await submitLookup(requestKey: requestKey, name: name)
+        }
+        return try await poll(job)
+    }
+
+    /// Submits one confirmed iMessage to one contact id. The same request key always returns the original job.
+    func runSend(requestKey: String, contactId: String, text: String) async throws -> GatewayJob {
+        let job: GatewayJob
+        do {
+            job = try await submitSend(requestKey: requestKey, contactId: contactId, text: text)
+        } catch GatewayError.unreachable {
+            job = try await submitSend(requestKey: requestKey, contactId: contactId, text: text)
         }
         return try await poll(job)
     }
@@ -429,7 +449,23 @@ final class GatewayEndpoint {
         return try await poll(job)
     }
 
-    private func submitSend(requestKey: String, recipient: String, text: String) async throws -> GatewayJob {
+    private func submitLookup(requestKey: String, name: String) async throws -> GatewayJob {
+        let (status, payload) = try await send(
+            method: "POST",
+            path: "/v1/commands",
+            body: [
+                "key": requestKey,
+                "command": LookupContact.command,
+                "args": ["name": name],
+            ]
+        )
+        guard status == 200 || status == 201, let job = GatewayJob.parse(envelope: payload) else {
+            throw failure(status: status, payload: payload, mint: false)
+        }
+        return job
+    }
+
+    private func submitSend(requestKey: String, contactId: String, text: String) async throws -> GatewayJob {
         let (status, payload) = try await send(
             method: "POST",
             path: "/v1/commands",
@@ -437,7 +473,7 @@ final class GatewayEndpoint {
                 "key": requestKey,
                 "command": SendIMessage.command,
                 "args": [
-                    "recipient": recipient,
+                    "contactId": contactId,
                     "text": text,
                     "confirmed": true,
                 ],
