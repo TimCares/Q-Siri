@@ -61,6 +61,19 @@ Rebuild the iPhone app after this change. The gateway already serves `GET /v1/jo
 
 Local result: go for the reconnect check and for a second posted request while the first is still running. `node --test mac-gateway/test-open-resume.mjs` covers both, with no phone and no live model. No-go for a phone session: this was not run on a phone and was not run with a live model. Xcode was not run.
 
+## Each open request's result when two are running
+
+Rebuild the iPhone app after this change. The gateway is unchanged. Do not send a message. Do not run this on a phone for this handoff.
+
+The phone keeps every open request that is still running, oldest first, not only the latest. The list survives a new Start. An id saved by the earlier one-id build is read into the list.
+
+1. Start one open request and leave it running. Say a second, different request. Both jobs are now remembered. The first is not posted again, and its `executionCount` stays the same.
+2. When either job finishes, the voice gets that job's own result in reply to the `open_request` call that started it. A file path is said only when the completed result has `previewPath`. A failure, a stop, or an interruption is said as that, not as success and not as the last progress line. The other job stays remembered and keeps running.
+3. Drop the connection, or stop the voice session and tap Start. Every remembered job is read by its id. No words are posted again. A job that finished in the meantime is said once the new session is ready, as a text turn starting `Mac update:`, because its original call belongs to the earlier session.
+4. Say stop. The newest running job is cancelled once. The others keep running.
+
+Local result: go without a phone. `node --test mac-gateway/test-open-many.mjs` runs two held jobs on the real gateway, with no live model, and checks that both are remembered, that the first is posted once with `executionCount` 1, that a lost check reads both ids without posting, and that completed with a real file, completed without a file, failed, and stopped each give the line `describeOpen` says. Interrupted is covered by `test-restart.mjs`. The app builds for the iOS 27.2 simulator with Xcode 27.2. Not measured: a phone session, a live model saying two results, and whether `gemini-3.8-live` speaks a `Mac update:` text turn sent after setup.
+
 ## Install on Tim’s iPhone
 
 1. Open `ios/QSiri.xcodeproj` in Xcode 27.2. Select the QSiri scheme, Signing & Capabilities, your existing development team, and a unique bundle identifier if needed. No paid account purchase is required by this project. Use the existing signing access available to you.
