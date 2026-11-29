@@ -65,12 +65,66 @@ enum MacPing {
     }
 }
 
+/// The worker's own status line for a running job, plus a step or percent only when the worker sent one.
+struct GatewayProgress: Equatable {
+    let line: String
+    let step: String?
+    let percent: Double?
+
+    /// The gateway stores progress as JSON text: `{"kind":"progress","line":…,"step"?:"2/5","percent"?:40}`.
+    static func parse(_ raw: Any?) -> GatewayProgress? {
+        guard let text = raw as? String,
+              let object = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any],
+              object["kind"] as? String == "progress",
+              let rawLine = object["line"] as? String else { return nil }
+        let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !line.isEmpty, line.count <= 80 else { return nil }
+        var step: String?
+        if let value = object["step"] as? String {
+            let parts = value.split(separator: "/")
+            if parts.count == 2, let current = Int(parts[0]), let total = Int(parts[1]),
+               current >= 1, current <= total {
+                step = value
+            }
+        }
+        var percent: Double?
+        if let value = object["percent"] as? NSNumber,
+           CFGetTypeID(value) != CFBooleanGetTypeID(),
+           value.doubleValue >= 0, value.doubleValue <= 100 {
+            percent = value.doubleValue
+        }
+        return GatewayProgress(line: line, step: step, percent: percent)
+    }
+
+    var summary: String {
+        var text = line
+        if let step {
+            let parts = step.split(separator: "/")
+            text += ", step \(parts[0]) of \(parts[1])"
+        }
+        if let percent {
+            let rounded = percent.rounded()
+            text += abs(percent - rounded) < 0.05 ? ", \(Int(rounded)) percent" : String(format: ", %.1f percent", percent)
+        }
+        return text
+    }
+
+    var payload: [String: Any] {
+        var object: [String: Any] = ["line": line]
+        if let step { object["step"] = step }
+        if let percent { object["percent"] = percent }
+        return object
+    }
+}
+
 struct GatewayJob {
     let id: String
     let status: String
     let result: Any?
     let error: String?
     let executionCount: Int
+    /// Only set while the job is not terminal. A finished job's last progress line is not its result.
+    let progress: GatewayProgress?
 
     var isTerminal: Bool {
         switch status {
@@ -100,7 +154,11 @@ struct GatewayJob {
         let rawResult = job["result"]
         let result: Any? = (rawResult == nil || rawResult is NSNull) ? nil : rawResult
         let error = job["error"] as? String
-        return GatewayJob(id: id, status: status, result: result, error: error, executionCount: executionCount)
+        let parsed = GatewayJob(id: id, status: status, result: result, error: error,
+                                executionCount: executionCount, progress: nil)
+        guard !parsed.isTerminal else { return parsed }
+        return GatewayJob(id: id, status: status, result: result, error: error,
+                          executionCount: executionCount, progress: GatewayProgress.parse(job["progress"]))
     }
 }
 
@@ -195,14 +253,19 @@ final class GatewayEndpoint {
     }
 
     /// Submits one open-ended request. The same request key always returns the original job.
-    func runOpen(requestKey: String, text: String) async throws -> GatewayJob {
+    /// `onProgress` runs on every poll that still finds the job running with a worker status line.
+    func runOpen(
+        requestKey: String,
+        text: String,
+        onProgress: ((GatewayProgress) async -> Void)? = nil
+    ) async throws -> GatewayJob {
         let job: GatewayJob
         do {
             job = try await submitOpen(requestKey: requestKey, text: text)
         } catch GatewayError.unreachable {
             job = try await submitOpen(requestKey: requestKey, text: text)
         }
-        return try await poll(job, seconds: 180)
+        return try await poll(job, seconds: 180, onProgress: onProgress)
     }
 
     /// Submits weather.current. The same request key always returns the original job.
@@ -291,10 +354,15 @@ final class GatewayEndpoint {
         return job
     }
 
-    private func poll(_ initial: GatewayJob, seconds: Int = 30) async throws -> GatewayJob {
+    private func poll(
+        _ initial: GatewayJob,
+        seconds: Int = 30,
+        onProgress: ((GatewayProgress) async -> Void)? = nil
+    ) async throws -> GatewayJob {
         var job = initial
         let deadline = ContinuousClock.now.advanced(by: .seconds(seconds))
         while !job.isTerminal, ContinuousClock.now < deadline {
+            if let onProgress, let progress = job.progress { await onProgress(progress) }
             try await Task.sleep(for: .milliseconds(200))
             do {
                 job = try await fetchJob(id: job.id)
