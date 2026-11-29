@@ -9,6 +9,7 @@ import { createRuntime } from './src/runtime.mjs';
 import { createMessagesSender } from './src/messages.mjs';
 import { createOpenRequest, prepareOpenArgs } from './src/open-request.mjs';
 import { createJobDir } from '../site-worker/run.mjs';
+import { formatProgress } from '../site-worker/progress.mjs';
 
 const gatewayRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)));
 
@@ -166,6 +167,87 @@ test('a non-page file completes in the job folder without index.html', async () 
   } finally {
     rmSync(repo, { recursive: true, force: true });
   }
+});
+
+test('progress stays on the running job and a percent does not finish it', async () => {
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const requests = {
+    prepare: prepareOpenArgs,
+    async run(args, signal, progress) {
+      progress(formatProgress({ line: 'write notes.txt', percent: 100 }));
+      await gate;
+      if (signal.aborted) {
+        const error = new Error('aborted');
+        error.code = 'ABORT';
+        throw error;
+      }
+      return { previewPath: null, files: ['notes.txt'] };
+    },
+  };
+  await withRuntime(requests, async (runtime) => {
+    const created = runtime.submit({
+      key: 'open-progress',
+      command: 'open.request',
+      args: { text: 'Write a note' },
+    });
+    let live = null;
+    for (let attempt = 0; attempt < 40; attempt += 1) {
+      live = runtime.getJob(created.job.id);
+      if (live.progress) break;
+      await delay(10);
+    }
+    const parsed = JSON.parse(live.progress);
+    assert.equal(live.status, 'running');
+    assert.equal(live.result, null);
+    assert.equal(parsed.line, 'write notes.txt');
+    assert.equal(parsed.percent, 100);
+    assert.equal(parsed.kind, 'progress');
+    const events = runtime.events(0, created.job.id).events.filter((event) => event.status === 'progress');
+    assert.equal(events.length, 1);
+    assert.equal(events[0].progress, live.progress);
+    release();
+    const done = await until(runtime, created.job.id);
+    assert.equal(done.status, 'completed');
+    assert.equal(done.result.previewPath, null);
+    assert.equal(done.executionCount, 1);
+  });
+});
+
+test('a status line without a worker step or percent is stored without those fields', async () => {
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const requests = {
+    prepare: prepareOpenArgs,
+    async run(args, signal, progress) {
+      progress(formatProgress({ line: 'Working' }));
+      await gate;
+      if (signal.aborted) {
+        const error = new Error('aborted');
+        error.code = 'ABORT';
+        throw error;
+      }
+      return { previewPath: null };
+    },
+  };
+  await withRuntime(requests, async (runtime) => {
+    const created = runtime.submit({
+      key: 'open-working',
+      command: 'open.request',
+      args: { text: 'Look around' },
+    });
+    let live = null;
+    for (let attempt = 0; attempt < 40; attempt += 1) {
+      live = runtime.getJob(created.job.id);
+      if (live.progress) break;
+      await delay(10);
+    }
+    assert.equal(live.status, 'running');
+    assert.deepEqual(JSON.parse(live.progress), { kind: 'progress', line: 'Working' });
+    release();
+    const done = await until(runtime, created.job.id);
+    assert.equal(done.status, 'completed');
+  });
 });
 
 test('missing words are refused before a job row exists', async () => {

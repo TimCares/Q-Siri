@@ -2,6 +2,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { formatProgress, progressFromWorkerEvent } from './progress.mjs';
 
 /** CAR-4 pin. This worker launches that install and does not upgrade it. */
 export const PINNED_OH_MY_PI = '19.2.1';
@@ -150,6 +151,7 @@ function sandboxedMain() {
   const child = spawn(bun, [
     cli,
     '--print',
+    '--mode', 'json',
     '--no-session',
     '--no-extensions',
     '--no-skills',
@@ -170,9 +172,39 @@ function sandboxedMain() {
     env: childEnv,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
-  child.stdout.on('data', () => {});
+  let workerStdout = '';
+  let lastProgress = '';
+  const emitProgress = (update) => {
+    const text = formatProgress(update);
+    if (!text || text === lastProgress) return;
+    lastProgress = text;
+    process.stdout.write(`${text}\n`);
+  };
+  emitProgress({ line: 'Working' });
+  const takeWorkerLines = () => {
+    for (;;) {
+      const nl = workerStdout.indexOf('\n');
+      if (nl < 0) return;
+      const line = workerStdout.slice(0, nl).replace(/\r$/, '');
+      workerStdout = workerStdout.slice(nl + 1);
+      if (!line.startsWith('{')) continue;
+      try {
+        emitProgress(progressFromWorkerEvent(JSON.parse(line)));
+      } catch {
+        // A non-event line is not progress and is not completion.
+      }
+    }
+  };
+  child.stdout.on('data', (chunk) => {
+    workerStdout += chunk;
+    takeWorkerLines();
+  });
   child.stderr.on('data', () => {});
   child.on('exit', (code) => {
+    if (workerStdout.length > 0) {
+      workerStdout += '\n';
+      takeWorkerLines();
+    }
     const refusedCodes = [];
     for (const probe of probes) {
       try {
@@ -202,7 +234,7 @@ function sandboxedMain() {
   });
 }
 
-function runSandboxed({ jobDir, text, bun, cli, probes, signal }) {
+function runSandboxed({ jobDir, text, bun, cli, probes, signal, onProgress }) {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) {
       reject(abortError());
@@ -226,12 +258,44 @@ function runSandboxed({ jobDir, text, bun, cli, probes, signal }) {
       },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
-    let stdout = '';
+    let pending = '';
     let stderr = '';
+    let report = null;
+    let lastProgress = '';
+    const forward = (text) => {
+      if (!text || text === lastProgress) return;
+      lastProgress = text;
+      if (typeof onProgress === 'function') onProgress(text);
+    };
+    const consume = (chunk, flush) => {
+      pending += chunk;
+      if (flush && pending.length > 0 && !pending.endsWith('\n')) pending += '\n';
+      for (;;) {
+        const nl = pending.indexOf('\n');
+        if (nl < 0) return;
+        const line = pending.slice(0, nl).replace(/\r$/, '');
+        pending = pending.slice(nl + 1);
+        if (!line.startsWith('{')) continue;
+        let parsed;
+        try {
+          parsed = JSON.parse(line);
+        } catch {
+          continue;
+        }
+        if (parsed?.kind === 'progress') {
+          const update = { line: parsed.line };
+          if (Object.hasOwn(parsed, 'step')) update.step = parsed.step;
+          if (Object.hasOwn(parsed, 'percent')) update.percent = parsed.percent;
+          forward(formatProgress(update));
+          continue;
+        }
+        if (typeof parsed?.ok === 'boolean') report = parsed;
+      }
+    };
     const timer = setTimeout(() => child.kill('SIGKILL'), 150000);
     const onAbort = () => child.kill('SIGKILL');
     signal?.addEventListener('abort', onAbort, { once: true });
-    child.stdout.on('data', (chunk) => { stdout += chunk; });
+    child.stdout.on('data', (chunk) => { consume(chunk, false); });
     child.stderr.on('data', (chunk) => { stderr += chunk; });
     child.on('error', (error) => {
       clearTimeout(timer);
@@ -245,12 +309,11 @@ function runSandboxed({ jobDir, text, bun, cli, probes, signal }) {
         reject(abortError());
         return;
       }
-      const line = stdout.trim().split('\n').findLast((entry) => entry.startsWith('{'));
-      if (!line) {
+      consume('', true);
+      if (!report) {
         reject(new Error(stderr.trim() || 'Open request did not finish'));
         return;
       }
-      const report = JSON.parse(line);
       if (code !== 0 || !report.ok) {
         const refusedWrite = Array.isArray(report.refused) && report.refused.some((entry) => entry !== 'EPERM');
         reject(new Error(refusedWrite || report.escaped ? 'Outside write was not refused' : 'Open request did not finish'));
@@ -272,7 +335,6 @@ export async function runOpenRequest({ repoRoot, ompRoot, jobId, text, signal, o
   if (!existsSync(SANDBOX_EXEC)) throw new Error('sandbox-exec is not available');
   const install = resolvePinnedInstall(ompRoot || process.env.QSIRI_OMP_ROOT);
   const { jobDir } = createJobDir(repoRoot, jobId);
-  if (typeof onProgress === 'function') onProgress('started');
   const report = await runSandboxed({
     jobDir,
     text,
@@ -280,6 +342,7 @@ export async function runOpenRequest({ repoRoot, ompRoot, jobId, text, signal, o
     cli: install.cli,
     probes,
     signal,
+    onProgress,
   });
   if (signal?.aborted) throw abortError();
   if (!report.launched || !report.ok || report.escaped || report.refused.some((code) => code !== 'EPERM')) {
