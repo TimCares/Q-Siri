@@ -44,12 +44,6 @@ export const CALENDAR_CREATE_SCRIPT = `on run argv
       set chosenName to name of first calendar whose writable is true
     end if
     tell calendar chosenName
-      if eventNote is not "" then
-        set prior to events whose description is eventNote
-        if (count of prior) > 0 then
-          return "existing" & linefeed & (uid of item 1 of prior) & linefeed & chosenName
-        end if
-      end if
       set newEvent to make new event with properties {summary:eventTitle, start date:startDate, end date:endDate, description:eventNote}
       set eventUid to uid of newEvent
     end tell
