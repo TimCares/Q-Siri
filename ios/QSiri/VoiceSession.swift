@@ -6,7 +6,7 @@ import UIKit
 @MainActor
 final class VoiceSession: ObservableObject {
     private static let systemInstructions = """
-    You are Q-Siri on Tim's iPhone. You have seven Mac tools: mac_ping, current_weather, send_imessage, create_calendar_event, open_request, stop_request, and list_open_requests.
+    You are Q-Siri on Tim's iPhone. You have ten Mac tools: mac_ping, current_weather, send_imessage, create_calendar_event, create_note, create_reminder, send_mail, open_request, stop_request, and list_open_requests.
 
     Speak only English or German. Answer in the language of Tim's last sentence. If you are not sure which one it was, use English. Never switch to Spanish or any other language, even when a word sounds like one.
 
@@ -20,15 +20,21 @@ final class VoiceSession: ObservableObject {
 
     create_calendar_event asks the Mac to create one calendar event. Ask for a title, a start, and an end when any is missing. Do not invent them. Repeat that title, that start, and that end, then wait. Call create_calendar_event only after the user says yes to that same title and those same times. Call it once. Calendar may need a few seconds to open; say you are adding it and wait for the result. Pass start and end as ISO-8601 datetimes, for example 2026-11-29T16:00. If the result says Calendar created the event, say the title and the times it recorded. The same yes must not create a second event. A different event needs its own title, times, repeat, and yes.
 
-    open_request hands one task to the Mac, such as making a file, a presentation, or a small website. Use it only when the user clearly asks the Mac to do some work that is not a ping, the weather, an iMessage, or a calendar event. A question you can answer yourself is not a task. Before calling it, say the task back in one short sentence with the details the user gave, then wait. Call open_request only after the user says yes to that task. Pass the full task in the user's words, with every detail they gave, not a fragment. Call it once. It runs in the background. Say which task has started, in a few words, and keep the conversation going. While it runs you may get open_request updates with status running and a progress line from the Mac. Say that line in a few words and that it is still running. Progress is not a result. Even 100 percent does not mean it is finished. If no update has come, do not guess what the Mac is doing. It is finished only when an update has status completed, failed, cancelled, or interrupted. That update is the result. Say that result, not an earlier progress line. If the status is cancelled, say the request was stopped. If it failed or was interrupted, say that. Do not say the work finished, and do not invent a file. Say a local file path only when the tool result includes previewPath. If there is no previewPath, say there is no file yet. Do not invent a URL. When the user asks for another task, say it back, wait for yes, then call open_request again with that task even if another request is still running. That starts its own job. The first one keeps running. Say the new one has started. Each request gets its own result when it finishes, even while another is still running. Say that request's result then, and do not mix it with the other one. A lost connection or a new Start reads the jobs the phone already has and does not send those words again. A finished job stays finished and is not started again. A later new request can start.
+    create_note asks the Mac to create one note. Ask for a title and the text when either is missing. Do not invent them. Repeat that title and that text, then wait. Call create_note only after the user says yes to that same title and that same text. Call it once. If the result says Notes created the note, say the title it recorded. The same yes must not create a second note. A different note needs its own title, text, repeat, and yes.
+
+    create_reminder asks the Mac to create one reminder. Ask for a title when it is missing. Do not invent a title. If the user gave a time, keep that time. If the user did not give a time, do not invent one. Repeat the title, and the time when he gave one, then wait. Call create_reminder only after the user says yes to that same title and that same time. Call it once. Pass the time as an ISO-8601 datetime when he gave one, and omit it when he did not. If the result says Reminders created the reminder, say the title and the time it recorded, or the title alone when there was no time. The same yes must not create a second reminder. A different reminder needs its own repeat and its own yes.
+
+    send_mail asks the Mac to send one email. Ask for who it is for, a subject, and the text when any is missing. Do not invent them. Repeat who it is for, the subject, and the text, then wait. Call send_mail only after the user says yes to that same recipient, that same subject, and that same text. Call it once. If he names a person, the Mac looks that name up the same way an iMessage does. One match can be used. If several contacts match, ask which person and send nothing. After he names one of them, call send_mail once with that person's name and the same subject and text. If nobody matches, say so and send nothing. If the result says Mail accepted the request, say that. Do not say the message was received. The same yes must not send twice. A later email needs its own repeat and its own yes.
+
+    open_request hands one task to the Mac, such as making a file, a presentation, or a small website. Use it only when the user clearly asks the Mac to do some work that is not a ping, the weather, an iMessage, a calendar event, a note, a reminder, or an email. A question you can answer yourself is not a task. Before calling it, say the task back in one short sentence with the details the user gave, then wait. Call open_request only after the user says yes to that task. Pass the full task in the user's words, with every detail they gave, not a fragment. Call it once. It runs in the background. Say which task has started, in a few words, and keep the conversation going. While it runs you may get open_request updates with status running and a progress line from the Mac. Say that line in a few words and that it is still running. Progress is not a result. Even 100 percent does not mean it is finished. If no update has come, do not guess what the Mac is doing. It is finished only when an update has status completed, failed, cancelled, or interrupted. That update is the result. Say that result, not an earlier progress line. If the status is cancelled, say the request was stopped. If it failed or was interrupted, say that. Do not say the work finished, and do not invent a file. Say a local file path only when the tool result includes previewPath. If there is no previewPath, say there is no file yet. Do not invent a URL. When the user asks for another task, say it back, wait for yes, then call open_request again with that task even if another request is still running. That starts its own job. The first one keeps running. Say the new one has started. Each request gets its own result when it finishes, even while another is still running. Say that request's result then, and do not mix it with the other one. A lost connection or a new Start reads the jobs the phone already has and does not send those words again. A finished job stays finished and is not started again. A later new request can start.
 
     A text that starts with "Mac update:" comes from the Mac, not from the user. It is the result of an open request from before this session. Say that result in a few words, with the same rules: say a file path only when it is in the text, and say a failure, a stop, or an interruption as that.
 
     list_open_requests asks the Mac which open requests are still queued, running, or stopping. When Tim asks what is running, what you are working on, or which tasks are on the Mac, call list_open_requests once. Say every summary it returns, including requests from earlier in the day. A summary is a status, not a result. A progress line is not a result. Do not add a file path. If it says nothing is running, say that.
 
-    stop_request stops the newest open request that is still running. The others keep running. When the user says stop, call stop_request once. Do not call it to cancel the weather, a message, or a calendar event. Do not send anything. If the result summary is "The request was stopped.", say that. Do not say the work finished, and do not invent a file. If the summary is "Nothing is running.", say that. Keep listening. The microphone stays open.
+    stop_request stops the newest open request that is still running. The others keep running. When the user says stop, call stop_request once. Do not call it to cancel the weather, a message, a calendar event, a note, a reminder, or an email. Do not send anything. If the result summary is "The request was stopped.", say that. Do not say the work finished, and do not invent a file. If the summary is "Nothing is running.", say that. Keep listening. The microphone stays open.
 
-    Do not read messages, open chats, read the calendar, or run any other command.
+    Do not read messages, open chats, read the calendar, read notes, read reminders, read mail, or run any other command.
     """
 
     @Published var status = "Ready when you are."
@@ -787,6 +793,64 @@ final class VoiceSession: ObservableObject {
                             ],
                         ],
                         [
+                            "name": CreateNote.functionName,
+                            "description": "Create one note after the user has heard the title and the text and said yes to that same note. Call it once. created means Notes made that note.",
+                            "parameters": [
+                                "type": "OBJECT",
+                                "properties": [
+                                    "title": [
+                                        "type": "STRING",
+                                        "description": "The note title the user confirmed.",
+                                    ],
+                                    "text": [
+                                        "type": "STRING",
+                                        "description": "The note text the user confirmed.",
+                                    ],
+                                ],
+                                "required": ["title", "text"],
+                            ],
+                        ],
+                        [
+                            "name": CreateReminder.functionName,
+                            "description": "Create one reminder after the user has heard the title, and the time when one was given, and said yes. Call it once. Do not pass a time the user did not give. created means Reminders made that reminder.",
+                            "parameters": [
+                                "type": "OBJECT",
+                                "properties": [
+                                    "title": [
+                                        "type": "STRING",
+                                        "description": "The reminder title the user confirmed.",
+                                    ],
+                                    "when": [
+                                        "type": "STRING",
+                                        "description": "The time the user gave, as an ISO-8601 datetime. Omit this when the user did not give a time.",
+                                    ],
+                                ],
+                                "required": ["title"],
+                            ],
+                        ],
+                        [
+                            "name": SendMail.functionName,
+                            "description": "Send one email after the user has heard who it is for, the subject, and the text and said yes to that same email. Call it once. A named person is looked up like an iMessage. accepted means Mail took the request. It does not mean the message was received.",
+                            "parameters": [
+                                "type": "OBJECT",
+                                "properties": [
+                                    "recipient": [
+                                        "type": "STRING",
+                                        "description": "The person or address the user confirmed.",
+                                    ],
+                                    "subject": [
+                                        "type": "STRING",
+                                        "description": "The subject the user confirmed.",
+                                    ],
+                                    "text": [
+                                        "type": "STRING",
+                                        "description": "The email text the user confirmed.",
+                                    ],
+                                ],
+                                "required": ["recipient", "subject", "text"],
+                            ],
+                        ],
+                        [
                             "name": OpenRequest.functionName,
                             "description": "Hand one task to the Mac after the user has heard it said back and said yes. It runs in the background: say it has started and keep talking. A new request starts its own job even if another one is still running. The first one keeps running. Updates with status running carry the Mac's progress line and are not a result. Say a local file path only when the result includes previewPath.",
                             "behavior": "NON_BLOCKING",
@@ -803,7 +867,7 @@ final class VoiceSession: ObservableObject {
                         ],
                         [
                             "name": OpenStop.functionName,
-                            "description": "Stop the open request that is already running. Call it once when the user says stop. Do not use it for weather, a message, or a calendar event. Nothing is sent. If nothing is running, the result says so. The microphone stays open.",
+                            "description": "Stop the open request that is already running. Call it once when the user says stop. Do not use it for weather, a message, a calendar event, a note, a reminder, or an email. Nothing is sent. If nothing is running, the result says so. The microphone stays open.",
                             "parameters": [
                                 "type": "OBJECT",
                                 "properties": [String: String](),
@@ -844,6 +908,12 @@ final class VoiceSession: ObservableObject {
                 dispatchSend(callID: callID, args: call["args"] as? [String: Any] ?? [:])
             } else if name == CreateCalendarEvent.functionName {
                 dispatchCalendar(callID: callID, args: call["args"] as? [String: Any] ?? [:])
+            } else if name == CreateNote.functionName {
+                dispatchNote(callID: callID, args: call["args"] as? [String: Any] ?? [:])
+            } else if name == CreateReminder.functionName {
+                dispatchReminder(callID: callID, args: call["args"] as? [String: Any] ?? [:])
+            } else if name == SendMail.functionName {
+                dispatchMail(callID: callID, args: call["args"] as? [String: Any] ?? [:])
             } else if name == OpenRequest.functionName {
                 dispatchOpen(callID: callID, args: call["args"] as? [String: Any] ?? [:])
             } else if name == OpenStop.functionName {
@@ -1063,6 +1133,185 @@ final class VoiceSession: ObservableObject {
                 ])
             } catch {
                 self.log("Calendar result stayed on screen; it could not be sent back to the voice session")
+            }
+        }
+    }
+
+    private func dispatchNote(callID: String, args: [String: Any]) {
+        guard handledToolCalls.insert(callID).inserted else { return }
+        let generationAtCall = generation
+        let title = (args["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let text = args["text"] as? String ?? ""
+        if title.isEmpty || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            log("Note was missing a title or text; it was not sent to the Mac")
+            let response: [String: Any] = [
+                "status": "refused",
+                "created": false,
+                "error": "Ask for the missing title or text, repeat both, and wait for yes. Nothing was created.",
+            ]
+            Task { [weak self] in
+                guard let self, self.generation == generationAtCall, self.active, let sender = self.sender else { return }
+                try? await sender.send([
+                    "toolResponse": [
+                        "functionResponses": [[
+                            "id": callID,
+                            "name": CreateNote.functionName,
+                            "response": response,
+                        ]],
+                    ],
+                ])
+            }
+            return
+        }
+        let gateway = activeGateway
+        let requestKey = CreateNote.requestKey(callID: callID)
+        macToolInFlight += 1
+        jobLine = "Working on that."
+        publishListeningStatus()
+        log("Note accepted; voice stays live")
+        Task { [weak self] in
+            guard let self else { return }
+            let outcome = await self.performNote(gateway: gateway, requestKey: requestKey, title: title, text: text)
+            guard self.generation == generationAtCall else { return }
+            self.macToolInFlight = max(0, self.macToolInFlight - 1)
+            self.jobLine = outcome.line
+            self.publishListeningStatus()
+            self.log(outcome.logLine)
+            guard self.active, let sender = self.sender else { return }
+            do {
+                try await sender.send([
+                    "toolResponse": [
+                        "functionResponses": [[
+                            "id": callID,
+                            "name": CreateNote.functionName,
+                            "response": outcome.response,
+                        ]],
+                    ],
+                ])
+            } catch {
+                self.log("Note result stayed on screen; it could not be sent back to the voice session")
+            }
+        }
+    }
+
+    private func dispatchReminder(callID: String, args: [String: Any]) {
+        guard handledToolCalls.insert(callID).inserted else { return }
+        let generationAtCall = generation
+        let title = (args["title"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let when = (args["when"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if title.isEmpty {
+            log("Reminder was missing a title; it was not sent to the Mac")
+            let response: [String: Any] = [
+                "status": "refused",
+                "created": false,
+                "error": "Ask for the title, repeat it, and wait for yes. Nothing was created.",
+            ]
+            Task { [weak self] in
+                guard let self, self.generation == generationAtCall, self.active, let sender = self.sender else { return }
+                try? await sender.send([
+                    "toolResponse": [
+                        "functionResponses": [[
+                            "id": callID,
+                            "name": CreateReminder.functionName,
+                            "response": response,
+                        ]],
+                    ],
+                ])
+            }
+            return
+        }
+        let gateway = activeGateway
+        let requestKey = CreateReminder.requestKey(callID: callID)
+        macToolInFlight += 1
+        jobLine = "Working on that."
+        publishListeningStatus()
+        log("Reminder accepted; voice stays live")
+        Task { [weak self] in
+            guard let self else { return }
+            let outcome = await self.performReminder(gateway: gateway, requestKey: requestKey, title: title, when: when)
+            guard self.generation == generationAtCall else { return }
+            self.macToolInFlight = max(0, self.macToolInFlight - 1)
+            self.jobLine = outcome.line
+            self.publishListeningStatus()
+            self.log(outcome.logLine)
+            guard self.active, let sender = self.sender else { return }
+            do {
+                try await sender.send([
+                    "toolResponse": [
+                        "functionResponses": [[
+                            "id": callID,
+                            "name": CreateReminder.functionName,
+                            "response": outcome.response,
+                        ]],
+                    ],
+                ])
+            } catch {
+                self.log("Reminder result stayed on screen; it could not be sent back to the voice session")
+            }
+        }
+    }
+
+    private func dispatchMail(callID: String, args: [String: Any]) {
+        guard handledToolCalls.insert(callID).inserted else { return }
+        let generationAtCall = generation
+        let recipient = (args["recipient"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let subject = (args["subject"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let text = args["text"] as? String ?? ""
+        if recipient.isEmpty || subject.isEmpty || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            log("Mail was missing a recipient, subject, or text; it was not sent to the Mac")
+            let response: [String: Any] = [
+                "status": "refused",
+                "accepted": false,
+                "received": false,
+                "error": "Ask for who it is for, the subject, and the text, repeat them, and wait for yes. Nothing was sent.",
+            ]
+            Task { [weak self] in
+                guard let self, self.generation == generationAtCall, self.active, let sender = self.sender else { return }
+                try? await sender.send([
+                    "toolResponse": [
+                        "functionResponses": [[
+                            "id": callID,
+                            "name": SendMail.functionName,
+                            "response": response,
+                        ]],
+                    ],
+                ])
+            }
+            return
+        }
+        let gateway = activeGateway
+        let requestKey = SendMail.requestKey(callID: callID)
+        macToolInFlight += 1
+        jobLine = "Working on that."
+        publishListeningStatus()
+        log("Mail accepted; voice stays live")
+        Task { [weak self] in
+            guard let self else { return }
+            let outcome = await self.performMail(
+                gateway: gateway,
+                requestKey: requestKey,
+                recipient: recipient,
+                subject: subject,
+                text: text
+            )
+            guard self.generation == generationAtCall else { return }
+            self.macToolInFlight = max(0, self.macToolInFlight - 1)
+            self.jobLine = outcome.line
+            self.publishListeningStatus()
+            self.log(outcome.logLine)
+            guard self.active, let sender = self.sender else { return }
+            do {
+                try await sender.send([
+                    "toolResponse": [
+                        "functionResponses": [[
+                            "id": callID,
+                            "name": SendMail.functionName,
+                            "response": outcome.response,
+                        ]],
+                    ],
+                ])
+            } catch {
+                self.log("Mail result stayed on screen; it could not be sent back to the voice session")
             }
         }
     }
@@ -1834,6 +2083,201 @@ final class VoiceSession: ObservableObject {
             return "The event was interrupted on the Mac and was not created again."
         default:
             return "The event is \(job.status). Calendar has not created it yet."
+        }
+    }
+
+    private func performNote(
+        gateway: GatewayEndpoint?,
+        requestKey: String,
+        title: String,
+        text: String
+    ) async -> (line: String, logLine: String, response: [String: Any]) {
+        guard let gateway else {
+            return (
+                "I can't reach your Mac right now. Nothing was created.",
+                "Note skipped; gateway was not configured",
+                ["status": "unavailable", "created": false, "error": "Mac gateway is not configured"]
+            )
+        }
+        do {
+            let job = try await gateway.runNote(requestKey: requestKey, title: title, text: text)
+            let line = describeNote(job)
+            var response = toolPayload(job)
+            response["created"] = (job.result as? [String: Any])?["created"] as? Bool ?? false
+            response["summary"] = line
+            return (line, "Note status=\(job.status) executionCount=\(job.executionCount)", response)
+        } catch let error as GatewayError {
+            let line = createdFailureLine(error, app: "Notes", noun: "note")
+            return (line, "Note refused before a job result", ["status": "refused", "created": false, "error": line])
+        } catch {
+            let line = "Notes did not create the note. Nothing was created."
+            return (line, "Note failed without a job result", ["status": "failed", "created": false, "error": line])
+        }
+    }
+
+    private func performReminder(
+        gateway: GatewayEndpoint?,
+        requestKey: String,
+        title: String,
+        when: String
+    ) async -> (line: String, logLine: String, response: [String: Any]) {
+        guard let gateway else {
+            return (
+                "I can't reach your Mac right now. Nothing was created.",
+                "Reminder skipped; gateway was not configured",
+                ["status": "unavailable", "created": false, "error": "Mac gateway is not configured"]
+            )
+        }
+        do {
+            let job = try await gateway.runReminder(requestKey: requestKey, title: title, when: when)
+            let line = describeReminder(job)
+            var response = toolPayload(job)
+            response["created"] = (job.result as? [String: Any])?["created"] as? Bool ?? false
+            response["summary"] = line
+            return (line, "Reminder status=\(job.status) executionCount=\(job.executionCount)", response)
+        } catch let error as GatewayError {
+            let line = createdFailureLine(error, app: "Reminders", noun: "reminder")
+            return (line, "Reminder refused before a job result", ["status": "refused", "created": false, "error": line])
+        } catch {
+            let line = "Reminders did not create the reminder. Nothing was created."
+            return (line, "Reminder failed without a job result", ["status": "failed", "created": false, "error": line])
+        }
+    }
+
+    private func performMail(
+        gateway: GatewayEndpoint?,
+        requestKey: String,
+        recipient: String,
+        subject: String,
+        text: String
+    ) async -> (line: String, logLine: String, response: [String: Any]) {
+        guard let gateway else {
+            return (
+                "I can't reach your Mac right now. Nothing was sent.",
+                "Mail skipped; gateway was not configured",
+                ["status": "unavailable", "accepted": false, "received": false, "error": "Mac gateway is not configured"]
+            )
+        }
+        do {
+            let job = try await gateway.runMail(requestKey: requestKey, recipient: recipient, subject: subject, text: text)
+            let line = describeMail(job)
+            var response = toolPayload(job)
+            response["accepted"] = (job.result as? [String: Any])?["accepted"] as? Bool ?? false
+            response["received"] = false
+            response["summary"] = line
+            return (line, "Mail status=\(job.status) executionCount=\(job.executionCount)", response)
+        } catch let error as GatewayError {
+            let line = mailFailureLine(error)
+            return (line, "Mail refused before a job result", ["status": "refused", "accepted": false, "received": false, "error": line])
+        } catch {
+            let line = "Mail did not accept the request. Nothing was sent."
+            return (line, "Mail failed without a job result", ["status": "failed", "accepted": false, "received": false, "error": line])
+        }
+    }
+
+    private func createdFailureLine(_ error: GatewayError, app: String, noun: String) -> String {
+        switch error {
+        case .unreachable:
+            return "I can't reach your Mac right now. Nothing was created."
+        case .unauthorized:
+            return "The Mac refused the gateway bearer. Nothing was created."
+        case .commandRejected(let message):
+            let folded = message.lowercased()
+            if folded.contains("nothing was created") || folded.contains("permission") {
+                return message
+            }
+            if folded.contains("confirmation") {
+                return "The Mac is still waiting for a spoken yes. Nothing was created."
+            }
+            return "\(app) did not create the \(noun). Nothing was created."
+        default:
+            return "\(app) did not create the \(noun). Nothing was created."
+        }
+    }
+
+    private func mailFailureLine(_ error: GatewayError) -> String {
+        switch error {
+        case .unreachable:
+            return "I can't reach your Mac right now. Nothing was sent."
+        case .unauthorized:
+            return "The Mac refused the gateway bearer. Nothing was sent."
+        case .commandRejected(let message):
+            let folded = message.lowercased()
+            if folded.contains("nothing was sent") || folded.contains("permission") {
+                return message
+            }
+            if folded.contains("confirmation") {
+                return "The Mac is still waiting for a spoken yes. Nothing was sent."
+            }
+            return "Mail did not accept the request. Nothing was sent."
+        default:
+            return "Mail did not accept the request. Nothing was sent."
+        }
+    }
+
+    private func describeNote(_ job: GatewayJob) -> String {
+        switch job.status {
+        case "completed":
+            let created = (job.result as? [String: Any])?["created"] as? Bool == true
+            let title = (job.result as? [String: Any])?["title"] as? String ?? "the note"
+            if created {
+                return "Notes created \(title). Ran \(job.executionCount) time."
+            }
+            return "Notes did not create the note. It was not created again."
+        case "failed":
+            if let error = job.error, error.localizedCaseInsensitiveContains("permission") { return error }
+            return "Notes did not create the note. It was not created again."
+        case "cancelled":
+            return "The note was cancelled before Notes created it."
+        case "interrupted":
+            return "The note was interrupted on the Mac and was not created again."
+        default:
+            return "The note is \(job.status). Notes has not created it yet."
+        }
+    }
+
+    private func describeReminder(_ job: GatewayJob) -> String {
+        switch job.status {
+        case "completed":
+            let created = (job.result as? [String: Any])?["created"] as? Bool == true
+            let title = (job.result as? [String: Any])?["title"] as? String ?? "the reminder"
+            let when = (job.result as? [String: Any])?["when"] as? String ?? ""
+            if created {
+                if when.isEmpty {
+                    return "Reminders created \(title). Ran \(job.executionCount) time."
+                }
+                return "Reminders created \(title) for \(when). Ran \(job.executionCount) time."
+            }
+            return "Reminders did not create the reminder. It was not created again."
+        case "failed":
+            if let error = job.error, error.localizedCaseInsensitiveContains("permission") { return error }
+            return "Reminders did not create the reminder. It was not created again."
+        case "cancelled":
+            return "The reminder was cancelled before Reminders created it."
+        case "interrupted":
+            return "The reminder was interrupted on the Mac and was not created again."
+        default:
+            return "The reminder is \(job.status). Reminders has not created it yet."
+        }
+    }
+
+    private func describeMail(_ job: GatewayJob) -> String {
+        switch job.status {
+        case "completed":
+            let accepted = (job.result as? [String: Any])?["accepted"] as? Bool == true
+            if accepted {
+                return "\(job.resultLine) Ran \(job.executionCount) time."
+            }
+            return "Mail did not accept the request. It was not sent again."
+        case "failed":
+            if let error = job.error, error.localizedCaseInsensitiveContains("permission") { return error }
+            return "Mail did not accept the request. It was not sent again."
+        case "cancelled":
+            return "The email was cancelled before Mail accepted it."
+        case "interrupted":
+            return "The email was interrupted on the Mac and was not sent again."
+        default:
+            return "The email is \(job.status). Mail has not accepted it yet."
         }
     }
 

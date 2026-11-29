@@ -1,6 +1,6 @@
 # Q-Siri native voice prototype
 
-All app code lives in this subdirectory. Native SwiftUI, iOS 17+, no package dependencies. This is a reviewable implementation candidate. Voice on hardware was proved in the earlier iPhone session. This build calls the Mac during a live conversation. `mac_ping` submits `test.ping`. `current_weather` submits `weather.current` with the place the user named and speaks only the Mac's result. `send_imessage` submits one confirmed `messages.send` after a short confirmation and a spoken yes. The voice writes the message. The Mac sends it only when one contact matches that name. `create_calendar_event` submits one confirmed `calendar.create` after the voice repeats the title, start, and end and hears yes. `open_request` submits `open.request` with the user's words and says a local file path only when the Mac result includes one. `list_open_requests` reads every current open request on the Mac, including ones from earlier in the day, and says each short status. A progress line is not a result. When a request finishes, fails, is stopped, or is interrupted, that outcome is sent to the live model. `stop_request` cancels the running open request once. A slow gateway call is polled off the microphone loop. The same Gemini function-call id keeps the same gateway request key.
+All app code lives in this subdirectory. Native SwiftUI, iOS 17+, no package dependencies. This is a reviewable implementation candidate. Voice on hardware was proved in the earlier iPhone session. This build calls the Mac during a live conversation. `mac_ping` submits `test.ping`. `current_weather` submits `weather.current` with the place the user named and speaks only the Mac's result. `send_imessage` submits one confirmed `messages.send` after a short confirmation and a spoken yes. The voice writes the message. The Mac sends it only when one contact matches that name. `create_calendar_event` submits one confirmed `calendar.create` after the voice repeats the title, start, and end and hears yes. `create_note` submits one confirmed `notes.create` after the voice repeats the title and the text and hears yes. `create_reminder` submits one confirmed `reminders.create` after the voice repeats the title, and the time when one was given, and hears yes. `send_mail` submits one confirmed `mail.send` after the voice repeats who it is for, the subject, and the text and hears yes. A named person is looked up the same way an iMessage is. `open_request` submits `open.request` with the user's words and says a local file path only when the Mac result includes one. `list_open_requests` reads every current open request on the Mac, including ones from earlier in the day, and says each short status. A progress line is not a result. When a request finishes, fails, is stopped, or is interrupted, that outcome is sent to the live model. `stop_request` cancels the running open request once. A slow gateway call is polled off the microphone loop. The same Gemini function-call id keeps the same gateway request key.
 
 ## Spoken ping
 
@@ -31,6 +31,17 @@ Use the same Mac session as the spoken ping. The gateway install notes say how C
 3. Wait until the voice repeats all three. Say yes only if they are right.
 4. The line under the status is the Mac result. A created event names the title and the times Calendar recorded. The same yes does not create a second event.
 
+## One confirmed note, reminder, or email
+
+Restart the gateway after this build, then rebuild Q-Siri. The gateway install notes say how the Notes, Reminders, Mail, and Contacts prompts work. This check does not create a real note, create a real reminder, or send a real email.
+
+1. Start the voice session as in the spoken ping.
+2. For a note, say the title and the text. For a reminder, say the title, and a time only if you want one. For an email, say who it is for, the subject, and the text.
+3. Wait until the voice repeats those details. Say yes only if they are the same ones you said.
+4. The line under the status is the Mac result. A created note or reminder says Notes or Reminders created it. An accepted email says Mail accepted the request and does not say the message was received. If nobody matches, or several people match, the line says so and nothing is sent.
+
+The same yes does not do the thing twice. A later note, reminder, or email needs its own repeat and its own yes. The local check is `node --test mac-gateway/test-notes-mail-reminders.mjs`.
+
 ## One confirmed iMessage
 
 Use the same Mac session as the spoken ping. There is no test-contact variable to set. The gateway install notes say how the Contacts and Messages prompts work.
@@ -54,7 +65,7 @@ A spoken request on a phone has not been run for this handoff yet. Non-blocking 
 
 Restart the gateway after this build so `POST /v1/open-requests/:id/cancel` is loaded. Rebuild the iPhone app so the session setup includes `stop_request`.
 
-While an open request is running, say stop. The phone calls that cancel once. The line under the status, and the voice, say `The request was stopped.` They do not say the work finished, and they do not name a file. If nothing is running, they say `Nothing is running.` The microphone stays open. Weather, a message, and a calendar event are not cancelled, and nothing is sent.
+While an open request is running, say stop. The phone calls that cancel once. The line under the status, and the voice, say `The request was stopped.` They do not say the work finished, and they do not name a file. If nothing is running, they say `Nothing is running.` The microphone stays open. Weather, a message, a calendar event, a note, a reminder, and an email are not cancelled, and nothing is sent.
 
 A spoken stop on a phone has not been run for this handoff. The Mac path is covered by `node --test mac-gateway/test-open-cancel.mjs` and `node --test site-worker/fixture.mjs`.
 

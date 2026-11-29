@@ -2,7 +2,10 @@ import { randomUUID } from 'node:crypto';
 import { parseCommand } from './commands.mjs';
 import { currentOpenStatus } from './open-resume.mjs';
 import { createCalendar } from './calendar.mjs';
+import { createMailSender } from './mail.mjs';
 import { createMessagesSender } from './messages.mjs';
+import { createNotes } from './notes.mjs';
+import { createReminders } from './reminders.mjs';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const REQUEST_KEY = /^[A-Za-z0-9._:-]{1,128}$/;
@@ -42,6 +45,18 @@ export function createRuntime(ledger, options = {}) {
   const messages = options.messages ?? createMessagesSender({ contact: '' });
   const requests = options.requests ?? null;
   const calendar = options.calendar ?? createCalendar();
+  const notes = options.notes ?? createNotes();
+  const reminders = options.reminders ?? createReminders();
+  const mail = options.mail ?? createMailSender();
+  const commandContext = {
+    messages,
+    requests,
+    calendar,
+    notes,
+    reminders,
+    mail,
+    hindsightUrl: options.hindsightUrl,
+  };
   const controllers = new Map();
   let accepting = true;
   let frozen = false;
@@ -133,7 +148,7 @@ export function createRuntime(ledger, options = {}) {
     controllers.set(row.id, controller);
     Promise.resolve()
       .then(() => {
-        const spec = parseCommand(row.command, JSON.parse(row.args_json), { messages, requests, calendar, hindsightUrl: options.hindsightUrl });
+        const spec = parseCommand(row.command, JSON.parse(row.args_json), commandContext);
         return spec.run(spec.args, controller.signal, (text) => reportProgress(row.id, text), {
           jobId: row.id,
           requestKey: row.request_key,
@@ -158,7 +173,7 @@ export function createRuntime(ledger, options = {}) {
     if (typeof body.key !== 'string' || !REQUEST_KEY.test(body.key)) {
       throw httpError(400, 'Request key must be 1-128 characters: letters, numbers, dot, underscore, colon, or hyphen');
     }
-    const spec = parseCommand(body.command, body.args, { messages, requests, calendar, hindsightUrl: options.hindsightUrl });
+    const spec = parseCommand(body.command, body.args, commandContext);
     const argsJson = JSON.stringify(spec.args);
     const outcome = transaction(() => {
       const existing = db.prepare('SELECT * FROM jobs WHERE request_key = ?').get(body.key);
@@ -245,8 +260,9 @@ export function createRuntime(ledger, options = {}) {
   }
 
   /**
-   * Stop one open request. Weather, a message, and a calendar event are refused
-   * before any row changes. A second call does not start the worker again.
+   * Stop one open request. Weather, a message, a calendar event, a note,
+   * a reminder, and an email are refused before any row changes. A second
+   * call does not start the worker again.
    * A finished job keeps its result. An unknown id creates nothing.
    */
   function cancelOpenRequest(id) {

@@ -99,3 +99,22 @@ Stop the gateway and start it again with the same command. No new environment va
 
 ### Install
 Rebuild Q-Siri and restart the gateway with the same command as the spoken ping. Do not set `QSIRI_IMESSAGE_CONTACT`. The ready line shows `"imessageAddressBook":true`. The first real send can ask for permission to control Contacts and Messages. Allow those prompts for the app that launched the gateway. Do not grant Full Disk Access.
+
+## CAR-41 findings
+
+### Verdict
+**Go** for the confirmation gate. A note, a reminder, and an email are refused when `confirmed` is not true, and that refusal creates no job and does not call Notes, Reminders, Mail, or Contacts. One yes creates or sends once. A replay of that same request does not do it again. A later one is refused until it has its own yes. Mail uses one matching email address. Several matches, nobody matching, and a contact with no email address send nothing.
+
+**No-go** for a real note, a real reminder, or a real email from this check. Those apps were not launched. The scripts were compiled and not run. This was not run on a phone and was not run with a live model. The AirPods audio path was left unchanged.
+
+### What passed
+- `node --test mac-gateway/test-notes-mail-reminders.mjs` uses stand-in apps and a fixture address book. A missing yes throws before lookup and before any stand-in is called. A second unconfirmed action is refused the same way.
+- A confirmed note is handed off once. The same request key does not hand it off again. A different note on that key is rejected.
+- A reminder with a time keeps that time. A reminder without a time does not gain one.
+- One matching contact hands Mail that person's email, subject, and text. The result says `received: false`. "Luca" matches two fixture people. "Bob" matches none. "Sam Phone" has no email address. None of those call the stand-in.
+- The Notes, Reminders, and Mail scripts compile with `osacompile`. The check does not run them.
+- The voice instructions repeat the title and text for a note, the title and any given time for a reminder, and the recipient, subject, and text for an email, then wait for yes.
+- `node --test mac-gateway/test-*.mjs site-worker/fixture.mjs` passed, 67 tests. `node mac-gateway/prove.mjs` printed `PROOF passed`. The proof refuses a note, a reminder, and an email when `confirmed` is false, and it creates no job for those refusals. It does not create a note, create a reminder, or send mail.
+
+### Install
+Restart the gateway with the same command as the spoken ping. The ready line shows `"notesCommand":true`, `"remindersCommand":true`, and `"mailCommand":true`. Rebuild Q-Siri. The first real note, reminder, or email can ask for permission to control Notes, Reminders, or Mail. A named email recipient can also ask for Contacts. Allow those prompts for the app that launched the gateway. Do not grant Full Disk Access. Do not treat this local check as a created note, a created reminder, or a sent email.
