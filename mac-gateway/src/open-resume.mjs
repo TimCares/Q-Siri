@@ -69,6 +69,11 @@ export function nextOpenChecks({ rememberedJobIds, jobs = {}, intent }) {
   return { checks, submit: intent === 'submit' };
 }
 
+function outcomeSuffix(job) {
+  const outcome = job?.result && typeof job.result.outcome === 'string' ? job.result.outcome.trim() : '';
+  return outcome ? ` ${outcome}` : '';
+}
+
 /**
  * What the voice says when an open request is finished. The phone's describeOpen says the same.
  * A file path only comes from a completed job's previewPath. Progress is never a result.
@@ -78,8 +83,8 @@ export function spokenOpenResult(job) {
   switch (job.status) {
     case 'completed': {
       const preview = job.result && typeof job.result.previewPath === 'string' ? job.result.previewPath : '';
-      if (preview) return `The file is on this Mac at ${preview}. Ran ${job.executionCount} time.`;
-      return 'The request finished without a local file.';
+      if (preview) return `The file is on this Mac at ${preview}. Ran ${job.executionCount} time.${outcomeSuffix(job)}`;
+      return `The request finished without a local file.${outcomeSuffix(job)}`;
     }
     case 'failed':
       return 'The request failed. No file path.';
@@ -88,4 +93,41 @@ export function spokenOpenResult(job) {
     default:
       return 'The request was interrupted on the Mac and was not run again. No file path.';
   }
+}
+
+const OPEN_STATUS = { queued: 'queued', running: 'running', cancelling: 'stopping' };
+
+function clipTask(text) {
+  if (typeof text !== 'string') return '';
+  const flat = text.replace(/[\u0000-\u001f]/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!flat) return '';
+  return flat.length > 80 ? `${flat.slice(0, 77).trim()}...` : flat;
+}
+
+function progressLine(progress) {
+  if (typeof progress !== 'string' || progress.length === 0) return '';
+  try {
+    const parsed = JSON.parse(progress);
+    if (parsed?.kind !== 'progress' || typeof parsed.line !== 'string') return '';
+    const line = parsed.line.replace(/\s+/g, ' ').trim();
+    if (!line || line.length > 80 || line.startsWith('/')) return '';
+    return line;
+  } catch {
+    return '';
+  }
+}
+
+/**
+ * Short status for one open request that is still queued, running, or stopping.
+ * A finished job is not a current request. The line is a status, not a result, and it has no file path.
+ */
+export function currentOpenStatus(job) {
+  if (!job || (job.command && job.command !== 'open.request')) return null;
+  const word = OPEN_STATUS[job.status];
+  if (!word) return null;
+  const task = clipTask(job.args?.text);
+  let summary = task ? `${task} is ${word}` : `An open request is ${word}`;
+  const line = progressLine(job.progress);
+  if (line) summary += `: ${line}`;
+  return { id: job.id, status: job.status, summary, createdAt: job.createdAt ?? null };
 }

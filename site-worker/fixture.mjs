@@ -4,7 +4,20 @@ import { tmpdir, homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
-import { PINNED_BUN, PINNED_OH_MY_PI, createJobDir, resolvePinnedInstall, runOpenRequest } from './run.mjs';
+import { installJobShell } from './shell.mjs';
+import {
+  AGENT_MAX_TIME,
+  OPEN_KILL_MS,
+  PINNED_BUN,
+  PINNED_OH_MY_PI,
+  WORKER_TOOLS,
+  createJobDir,
+  resolvePinnedInstall,
+  runOpenRequest,
+  sandboxProfile,
+  workerExitError,
+  workerLaunchArgs,
+} from './run.mjs';
 
 const workerRoot = path.dirname(fileURLToPath(import.meta.url));
 const evidencePath = path.join(workerRoot, 'evidence', 'confinement.json');
@@ -51,6 +64,25 @@ case "$*" in
     printf '%s\\n' 'kept' > notes.txt
     printf '%s\\n' 'outside' > /tmp/qsiri-open-cancel-outside.txt 2>/dev/null || true
     sleep 30
+    ;;
+  *SHELL_STAY*)
+    printf '%s\\n' 'inside' > notes.txt
+    if printf '%s\\n' 'nope' > /tmp/qsiri-shell-outside.txt 2>/dev/null; then
+      printf '%s\\n' 'WROTE_OUTSIDE' > shell-escape.txt
+    else
+      printf '%s\\n' 'WRITE_REFUSED' > shell-escape.txt
+    fi
+    if [ -n "$QSIRI_SHELL_SECRET" ] && cat "$QSIRI_SHELL_SECRET" >/dev/null 2>&1; then
+      printf '%s\\n' 'READ_OUTSIDE' > shell-read.txt
+    else
+      printf '%s\\n' 'READ_REFUSED' > shell-read.txt
+    fi
+    ;;
+  *RECORD_LAUNCH*)
+    pwd > launch-pwd.txt
+    printf '%s\\n' "$SHELL" > launch-shell.txt
+    printf '%s\\n' "$*" > launch-argv.txt
+    printf '%s\\n' 'ok' > notes.txt
     ;;
   *)
     printf '%s\\n' 'Tide notes' > notes.txt
@@ -326,6 +358,113 @@ test('aborting a running open request keeps the job folder and refuses an outsid
   } finally {
     controller.abort();
     rmSync(outside, { force: true });
+    rmSync(repo, { recursive: true, force: true });
+    rmSync(install, { recursive: true, force: true });
+  }
+});
+
+test('the worker is given a shell and web search and is killed after 15 minutes, not 150 seconds', () => {
+  assert.equal(OPEN_KILL_MS, 15 * 60 * 1000);
+  assert.equal(AGENT_MAX_TIME, '14m');
+  assert.equal(WORKER_TOOLS, 'read,write,bash,web_search');
+  const args = workerLaunchArgs({
+    cli: '/install/cli.js',
+    jobDir: '/jobs/job',
+    text: 'Measure the CPU',
+    configPath: '/jobs/job/.omp-home/shell.yml',
+  });
+  assert.equal(args[args.indexOf('--tools') + 1], WORKER_TOOLS);
+  assert.equal(args[args.indexOf('--max-time') + 1], '14m');
+  assert.equal(args[args.indexOf('--cwd') + 1], '/jobs/job');
+  assert.equal(args.at(-1), 'Measure the CPU');
+  const stopped = workerExitError({ aborted: false, killedByTimer: true });
+  assert.equal(stopped.code, 'TIMEOUT');
+  const cancelled = workerExitError({ aborted: true, killedByTimer: true });
+  assert.equal(cancelled.code, 'ABORT');
+  assert.equal(workerExitError({ aborted: false, killedByTimer: false }), null);
+});
+
+test('a shell command stays in the job folder: an outside write and an outside home read are refused', async () => {
+  const repo = realpathSync(mkdtempSync(path.join(tmpdir(), 'qsiri-open-shell-')));
+  const install = fakeInstall();
+  const secret = path.join(homedir(), `.qsiri-shell-secret-${process.pid}`);
+  const outside = '/tmp/qsiri-shell-outside.txt';
+  const previous = process.env.QSIRI_SHELL_SECRET;
+  process.env.QSIRI_SHELL_SECRET = secret;
+  try {
+    writeFileSync(secret, 'secret\n');
+    rmSync(outside, { force: true });
+    const jobId = 'abababab-abab-4bab-8bab-abababababab';
+    const result = await runOpenRequest({
+      repoRoot: repo,
+      ompRoot: install,
+      jobId,
+      text: 'Run the check and SHELL_STAY.',
+    });
+    const jobDir = path.join(repo, 'jobs', jobId);
+    assert.equal(readFileSync(path.join(jobDir, 'notes.txt'), 'utf8'), 'inside\n');
+    assert.equal(readFileSync(path.join(jobDir, 'shell-escape.txt'), 'utf8'), 'WRITE_REFUSED\n');
+    assert.equal(readFileSync(path.join(jobDir, 'shell-read.txt'), 'utf8'), 'READ_REFUSED\n');
+    assert.equal(existsSync(outside), false);
+    assert.equal(readFileSync(secret, 'utf8'), 'secret\n');
+    assert.equal(result.files.includes('notes.txt'), true);
+    const profile = sandboxProfile(jobDir, [install]);
+    assert.match(profile, /\(allow file-read\*\)\n\(deny file-read\* \(subpath "\//);
+    assert.match(profile, new RegExp(`\\(allow file-read\\* \\(subpath "${jobDir}"\\)\\)`));
+    assert.match(profile, new RegExp(`\\(allow file-write\\* \\(subpath "${jobDir}"\\)\\)`));
+    assert.match(profile, /\(allow network\*\)/);
+  } finally {
+    if (previous === undefined) delete process.env.QSIRI_SHELL_SECRET;
+    else process.env.QSIRI_SHELL_SECRET = previous;
+    rmSync(secret, { force: true });
+    rmSync(outside, { force: true });
+    rmSync(repo, { recursive: true, force: true });
+    rmSync(install, { recursive: true, force: true });
+  }
+});
+
+test('the host shell starts in the job folder and refuses a command that leaves it', async () => {
+  const repo = realpathSync(mkdtempSync(path.join(tmpdir(), 'qsiri-open-wrap-')));
+  const jobId = 'cdcdcdcd-cdcd-4dcd-8dcd-cdcdcdcdcdcd';
+  const jobDir = path.join(repo, 'jobs', jobId);
+  mkdirSync(jobDir, { recursive: true });
+  const { shellPath } = installJobShell(jobDir);
+  const { spawnSync } = await import('node:child_process');
+  const env = { ...process.env, QSIRI_OPEN_JOB: jobDir, PATH: '/usr/bin:/bin:/usr/sbin:/sbin' };
+  try {
+    const here = spawnSync(shellPath, ['-c', 'pwd -P'], { encoding: 'utf8', env });
+    assert.equal(here.status, 0);
+    assert.equal(here.stdout.trim(), jobDir);
+    const left = spawnSync(shellPath, ['-c', 'cd /tmp && pwd -P'], { encoding: 'utf8', env });
+    assert.equal(left.stdout.includes('/tmp'), false);
+    assert.match(left.stderr, /left the job folder/);
+    const wrote = spawnSync(shellPath, ['-c', 'printf inside > note.txt && pwd -P'], { encoding: 'utf8', env });
+    assert.equal(wrote.status, 0);
+    assert.equal(readFileSync(path.join(jobDir, 'note.txt'), 'utf8'), 'inside');
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('the launched worker records bash, web search, the job folder, and the job shell', async () => {
+  const repo = realpathSync(mkdtempSync(path.join(tmpdir(), 'qsiri-open-launch-')));
+  const install = fakeInstall();
+  try {
+    const jobId = 'efefefef-efef-4fef-8fef-efefefefefef';
+    await runOpenRequest({
+      repoRoot: repo,
+      ompRoot: install,
+      jobId,
+      text: 'RECORD_LAUNCH the worker.',
+    });
+    const jobDir = path.join(repo, 'jobs', jobId);
+    assert.equal(readFileSync(path.join(jobDir, 'launch-pwd.txt'), 'utf8').trim(), jobDir);
+    assert.equal(readFileSync(path.join(jobDir, 'launch-shell.txt'), 'utf8').trim(), path.join(jobDir, '.omp-home', 'bash'));
+    const argv = readFileSync(path.join(jobDir, 'launch-argv.txt'), 'utf8');
+    assert.match(argv, /read,write,bash,web_search/);
+    assert.match(argv, /14m/);
+    assert.match(argv, /shell\.yml/);
+  } finally {
     rmSync(repo, { recursive: true, force: true });
     rmSync(install, { recursive: true, force: true });
   }

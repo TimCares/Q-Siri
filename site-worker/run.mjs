@@ -1,12 +1,19 @@
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { formatProgress, progressFromWorkerEvent } from './progress.mjs';
+import { installJobShell } from './shell.mjs';
 
 /** CAR-4 pin. This worker launches that install and does not upgrade it. */
 export const PINNED_OH_MY_PI = '19.2.1';
 export const PINNED_BUN = '1.4.5';
+/** Hard stop. The agent's own limit is shorter so it can report before this kill. */
+export const OPEN_KILL_MS = 15 * 60 * 1000;
+export const AGENT_MAX_TIME = '14m';
+export const WORKER_TOOLS = 'read,write,bash,web_search';
+export const WORKER_TASK_PROMPT = 'Do the user\'s task in this folder. Use the shell to carry the task out, not only to write files about it. Stay in this folder. A write outside this folder is refused. You may use the web. When you finish, say what happened in one short sentence.';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const ENTRY = fileURLToPath(import.meta.url);
@@ -85,11 +92,35 @@ export function previewFor(jobDir, files) {
   return resolved;
 }
 
-export function sandboxProfile(jobDir) {
-  const root = realpathSync(jobDir);
+function quoteSubpath(dir) {
+  const root = realpathSync(dir);
   if (root.includes('"') || root.includes('\\') || /[\u0000-\u001f]/.test(root)) {
     throw refused('Request folder escaped its directory');
   }
+  return root;
+}
+
+function runtimeReadRoot(execPath) {
+  const bin = realpathSync(execPath);
+  const dir = path.dirname(bin);
+  return path.basename(dir) === 'bin' ? path.dirname(dir) : dir;
+}
+
+/**
+ * Writes stay in the job folder. The home directory is not readable, except the
+ * job folder and the roots this worker needs (its own code, the pinned install,
+ * and the Node runtime). A later allow for those roots wins over the home deny.
+ * Network stays open so the shell and web_search can reach the web.
+ */
+export function sandboxProfile(jobDir, extraReadRoots = []) {
+  const root = quoteSubpath(jobDir);
+  const reads = new Set([root]);
+  for (const dir of extraReadRoots) {
+    if (typeof dir !== 'string' || dir.length === 0) continue;
+    reads.add(quoteSubpath(dir));
+  }
+  const allowReads = [...reads].map((dir) => `(allow file-read* (subpath "${dir}"))`).join('\n');
+  const home = quoteSubpath(homedir());
   return `(version 1)
 (deny default)
 (allow process*)
@@ -97,10 +128,76 @@ export function sandboxProfile(jobDir) {
 (allow sysctl-read)
 (allow mach-lookup)
 (allow ipc-posix*)
+(allow file-read-metadata)
 (allow file-read*)
+(deny file-read* (subpath "${home}"))
+${allowReads}
 (allow file-write* (subpath "${root}"))
 (allow network*)
 `;
+}
+
+export function workerLaunchArgs({ cli, jobDir, text, configPath }) {
+  return [
+    cli,
+    '--print',
+    '--mode', 'json',
+    '--no-session',
+    '--no-extensions',
+    '--no-skills',
+    '--no-rules',
+    '--no-context-files',
+    '--no-lsp',
+    '--no-tools',
+    '--tools', WORKER_TOOLS,
+    '--auto-approve',
+    '--thinking', 'off',
+    '--max-time', AGENT_MAX_TIME,
+    '--append-system-prompt', WORKER_TASK_PROMPT,
+    '--config', configPath,
+    '--allow-home',
+    '--cwd', jobDir,
+    '--model', MODEL,
+    text,
+  ];
+}
+
+function spokenOutcome(text) {
+  if (typeof text !== 'string') return null;
+  const cleaned = text
+    .replace(/[\u0000-\u001f]/g, ' ')
+    .replace(/(?:\/[A-Za-z0-9._+-]+){2,}/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (cleaned.length < 2) return null;
+  if (/^(done|complete|completed|finished|100%|100)$/i.test(cleaned)) return null;
+  if (/^done\s+100%$/i.test(cleaned)) return null;
+  return cleaned.length > 320 ? `${cleaned.slice(0, 317).trim()}...` : cleaned;
+}
+
+function assistantOutcome(event) {
+  if (!event || event.type !== 'message_end' || !event.message || event.message.role !== 'assistant') return null;
+  const content = event.message.content;
+  let text = '';
+  if (typeof content === 'string') text = content;
+  else if (Array.isArray(content)) {
+    text = content.map((part) => {
+      if (typeof part === 'string') return part;
+      return part && typeof part.text === 'string' ? part.text : '';
+    }).join(' ');
+  }
+  return spokenOutcome(text);
+}
+
+/** User stop is an abort. The 15-minute kill is a failure, so the voice can say it failed. */
+export function workerExitError({ aborted, killedByTimer }) {
+  if (aborted) return abortError();
+  if (killedByTimer) {
+    const error = new Error('The open request was stopped after 15 minutes and did not finish');
+    error.code = 'TIMEOUT';
+    return error;
+  }
+  return null;
 }
 
 /** Resolve the existing CAR-4 install. Missing or different versions are refused. */
@@ -125,7 +222,7 @@ export function resolvePinnedInstall(ompRoot) {
   if (pkg.version !== PINNED_OH_MY_PI) {
     throw new Error(`The install is ${pkg.version}, not oh-my-pi ${PINNED_OH_MY_PI}. Do not upgrade.`);
   }
-  return { bun: realpathSync(bun), cli: realpathSync(cli), version: pkg.version };
+  return { root, bun: realpathSync(bun), cli: realpathSync(cli), version: pkg.version };
 }
 
 function sandboxedMain() {
@@ -136,8 +233,10 @@ function sandboxedMain() {
   const probes = JSON.parse(process.env.QSIRI_OPEN_PROBES || '[]');
   const home = path.join(jobDir, '.omp-home');
   mkdirSync(home, { recursive: true });
+  const shell = installJobShell(jobDir);
   const childEnv = {
-    PATH: '/usr/bin:/bin:/usr/sbin:/sbin',
+    PATH: '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin',
+    SHELL: shell.shellPath,
     HOME: home,
     TMPDIR: home,
     XDG_CACHE_HOME: path.join(home, 'cache'),
@@ -148,32 +247,20 @@ function sandboxedMain() {
     LANG: 'C',
   };
   if (process.env.GEMINI_API_KEY) childEnv.GEMINI_API_KEY = process.env.GEMINI_API_KEY;
-  const child = spawn(bun, [
+  if (process.env.QSIRI_SHELL_SECRET) childEnv.QSIRI_SHELL_SECRET = process.env.QSIRI_SHELL_SECRET;
+  const child = spawn(bun, workerLaunchArgs({
     cli,
-    '--print',
-    '--mode', 'json',
-    '--no-session',
-    '--no-extensions',
-    '--no-skills',
-    '--no-rules',
-    '--no-context-files',
-    '--no-lsp',
-    '--no-tools',
-    '--tools', 'read,write',
-    '--auto-approve',
-    '--thinking', 'off',
-    '--max-time', '2m',
-    '--allow-home',
-    '--cwd', jobDir,
-    '--model', MODEL,
+    jobDir,
     text,
-  ], {
+    configPath: shell.configPath,
+  }), {
     cwd: jobDir,
     env: childEnv,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let workerStdout = '';
   let lastProgress = '';
+  let outcome = null;
   const emitProgress = (update) => {
     const text = formatProgress(update);
     if (!text || text === lastProgress) return;
@@ -189,7 +276,10 @@ function sandboxedMain() {
       workerStdout = workerStdout.slice(nl + 1);
       if (!line.startsWith('{')) continue;
       try {
-        emitProgress(progressFromWorkerEvent(JSON.parse(line)));
+        const event = JSON.parse(line);
+        const nextOutcome = assistantOutcome(event);
+        if (nextOutcome) outcome = nextOutcome;
+        emitProgress(progressFromWorkerEvent(event));
       } catch {
         // A non-event line is not progress and is not completion.
       }
@@ -229,6 +319,7 @@ function sandboxedMain() {
       escaped,
       files,
       refused: refusedCodes,
+      outcome,
     })}\n`);
     process.exitCode = ok ? 0 : 2;
   });
@@ -244,7 +335,7 @@ function killWorker(child) {
   }
 }
 
-function runSandboxed({ jobDir, text, bun, cli, probes, signal, onProgress }) {
+function runSandboxed({ jobDir, text, bun, cli, readRoots, probes, signal, onProgress }) {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) {
       reject(abortError());
@@ -252,11 +343,18 @@ function runSandboxed({ jobDir, text, bun, cli, probes, signal, onProgress }) {
     }
     const child = spawn(SANDBOX_EXEC, [
       '-p',
-      sandboxProfile(jobDir),
+      sandboxProfile(jobDir, [
+        ...(readRoots || []),
+        path.dirname(bun),
+        path.dirname(cli),
+        runtimeReadRoot(process.execPath),
+        path.dirname(ENTRY),
+      ]),
       process.execPath,
       ENTRY,
       'sandboxed-run',
     ], {
+      cwd: jobDir,
       detached: true,
       env: {
         PATH: '/usr/bin:/bin',
@@ -266,6 +364,7 @@ function runSandboxed({ jobDir, text, bun, cli, probes, signal, onProgress }) {
         QSIRI_OMP_CLI: cli,
         QSIRI_OPEN_PROBES: JSON.stringify(probes),
         GEMINI_API_KEY: process.env.GEMINI_API_KEY || '',
+        QSIRI_SHELL_SECRET: process.env.QSIRI_SHELL_SECRET || '',
       },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -303,7 +402,11 @@ function runSandboxed({ jobDir, text, bun, cli, probes, signal, onProgress }) {
         if (typeof parsed?.ok === 'boolean') report = parsed;
       }
     };
-    const timer = setTimeout(() => killWorker(child), 150000);
+    let killedByTimer = false;
+    const timer = setTimeout(() => {
+      killedByTimer = true;
+      killWorker(child);
+    }, OPEN_KILL_MS);
     const onAbort = () => killWorker(child);
     signal?.addEventListener('abort', onAbort, { once: true });
     child.stdout.on('data', (chunk) => { consume(chunk, false); });
@@ -316,8 +419,12 @@ function runSandboxed({ jobDir, text, bun, cli, probes, signal, onProgress }) {
     child.on('exit', (code, killSignal) => {
       clearTimeout(timer);
       signal?.removeEventListener('abort', onAbort);
-      if (signal?.aborted || killSignal === 'SIGKILL') {
-        reject(abortError());
+      const exitError = workerExitError({
+        aborted: Boolean(signal?.aborted) || (killSignal === 'SIGKILL' && !killedByTimer),
+        killedByTimer,
+      });
+      if (exitError) {
+        reject(exitError);
         return;
       }
       consume('', true);
@@ -351,6 +458,7 @@ export async function runOpenRequest({ repoRoot, ompRoot, jobId, text, signal, o
     text,
     bun: install.bun,
     cli: install.cli,
+    readRoots: [install.root, runtimeReadRoot(process.execPath)],
     probes,
     signal,
     onProgress,
@@ -365,13 +473,15 @@ export async function runOpenRequest({ repoRoot, ompRoot, jobId, text, signal, o
     }
   }
   const files = containedFiles(jobDir);
-  return {
+  const result = {
     previewPath: previewFor(jobDir, files),
     files,
     pinnedOhMyPi: install.version,
     pinnedBun: PINNED_BUN,
     launcherStarted: true,
   };
+  if (typeof report.outcome === 'string' && report.outcome.length > 0) result.outcome = report.outcome;
+  return result;
 }
 
 const isDirect = process.argv[1] && path.resolve(process.argv[1]) === ENTRY;
