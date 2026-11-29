@@ -128,7 +128,7 @@ export function parseCommand(command, rawArgs, context = {}) {
 
   if (command === 'messages.send') {
     const messages = context.messages;
-    if (!messages) throw httpError(400, 'The test contact is not named');
+    if (!messages) throw httpError(400, 'Messages are not enabled');
     parsedArgs = messages.prepare(rawArgs ?? {});
     originalRun = (prepared, signal) => messages.send(prepared, signal);
   } else if (/^messages(\.|$)/i.test(command)) {

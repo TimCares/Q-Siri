@@ -141,7 +141,7 @@ Confirmations are a **state**, not a tone. Enter **Awaiting confirmation**, bind
 |---|---|---|
 | Read-only / weather / status | No | — |
 | Queue a long Mac job (build site) | Soft confirm or clear acknowledge | Job intent + that it runs on the Mac |
-| Send a message / irreversible side effect | **Hard confirm** (when that capability is in scope) | Recipient + exact text |
+| Send a message / irreversible side effect | **Hard confirm** (when that capability is in scope) | Who it is for, and what it should say. The voice writes the wording and does not read that draft back. |
 | Cancel a running job | Soft confirm if job is long | Job label / ID |
 | Purchases, live desktop control, Peekaboo | **Out of scope** — refuse | — |
 

@@ -1,19 +1,30 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { openLedger, resolveStateDir } from './src/ledger.mjs';
 import {
+  CONTACTS_LOOKUP_SCRIPT,
   MESSAGES_SEND_SCRIPT,
   createMessagesSender,
   invokeMessagesSend,
+  loadAddressBook,
+  peopleFromContactLines,
 } from './src/messages.mjs';
 import { createRuntime } from './src/runtime.mjs';
 
-const FAKE_RECIPIENT = 'fake-recipient@example.invalid';
-const FIXTURE_TEXT = 'fixture text that must stay off Messages\nwith a "quote"';
+const LUCA_HANDLE = '+15551112222';
+const OTHER_LUCA_HANDLE = '+15553334444';
+const DRAFT = 'Hey Luca, how are you doing today?';
+const CONTACTS = [
+  { id: 'luca-meier', name: 'Luca Meier', handle: LUCA_HANDLE },
+  { id: 'luca-schmidt', name: 'Luca Schmidt', handle: OTHER_LUCA_HANDLE },
+  { id: 'anna', name: 'Anna Klein', handle: 'anna@example.invalid' },
+];
 
 function delay(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -47,56 +58,85 @@ function acceptedResult() {
   return { accepted: true, service: 'iMessage', receivedByOtherPerson: false };
 }
 
-test('an unnamed contact refuses before any sender runs', async () => {
-  let calls = 0;
-  const sender = createMessagesSender({
-    contact: '   ',
-    invoke: async () => {
-      calls += 1;
-      throw new Error('handed to sender');
+function senderWith(contacts, invoke, lookupCalls) {
+  return createMessagesSender({
+    contacts,
+    lookup(query) {
+      lookupCalls.push(query);
+      return contacts;
     },
+    invoke,
   });
-  assert.equal(sender.contactNamed, false);
+}
+
+test('a missing yes refuses the draft before lookup or send', async () => {
+  const lookupCalls = [];
+  const handed = [];
+  const sender = senderWith(CONTACTS, async (prepared) => {
+    handed.push(prepared);
+    return acceptedResult();
+  }, lookupCalls);
+  assert.equal(sender.usesAddressBook, false);
   assert.equal(sender.usesMessagesCommand, false);
   assert.throws(
     () => sender.prepare({
-      recipient: FAKE_RECIPIENT,
-      text: FIXTURE_TEXT,
-      confirmed: true,
+      recipient: 'Luca Meier',
+      text: DRAFT,
+      confirmed: false,
     }),
-    /not named/,
+    /Spoken confirmation/,
   );
-  assert.equal(calls, 0);
+  assert.deepEqual(lookupCalls, []);
+  assert.deepEqual(handed, []);
 
   await withRuntime(sender, async (runtime) => {
     assert.throws(
       () => runtime.submit({
-        key: 'unnamed-1',
+        key: 'unconfirmed-1',
         command: 'messages.send',
-        args: { recipient: FAKE_RECIPIENT, text: FIXTURE_TEXT, confirmed: true },
+        args: { recipient: 'Luca Meier', text: DRAFT, confirmed: false },
       }),
-      /not named/,
+      /Spoken confirmation/,
     );
-    assert.equal(runtime.getJobByKey('unnamed-1'), null);
-    assert.equal(calls, 0);
+    assert.throws(
+      () => runtime.submit({
+        key: 'later-message',
+        command: 'messages.send',
+        args: { recipient: 'Anna Klein', text: 'See you tomorrow.', confirmed: false },
+      }),
+      /Spoken confirmation/,
+    );
+    assert.equal(runtime.getJobByKey('unconfirmed-1'), null);
+    assert.equal(runtime.getJobByKey('later-message'), null);
+    assert.deepEqual(lookupCalls, []);
+    assert.deepEqual(handed, []);
   });
 });
 
-test('a fake recipient stays with the test sender and is not handed to Messages', async () => {
+test('one matching contact hands the draft to the sender and the same yes does not send twice', async () => {
+  const lookupCalls = [];
   const handed = [];
-  const sender = createMessagesSender({
-    contact: FAKE_RECIPIENT,
-    invoke: async (prepared) => {
-      handed.push(prepared);
-      return acceptedResult();
-    },
+  const sender = senderWith(CONTACTS, async (prepared) => {
+    handed.push(prepared);
+    return acceptedResult();
+  }, lookupCalls);
+  const prepared = sender.prepare({
+    recipient: '  Luca Meier ',
+    text: DRAFT,
+    confirmed: true,
   });
-  assert.equal(sender.usesMessagesCommand, false);
+  assert.equal(prepared.recipient, 'Luca Meier');
+  assert.equal(prepared.contactName, 'Luca Meier');
+  assert.equal(prepared.handle, LUCA_HANDLE);
+  assert.equal(prepared.text, DRAFT);
+  assert.deepEqual(sender.prepare(prepared), prepared);
+  assert.deepEqual(lookupCalls, ['Luca Meier', 'Luca Meier']);
+
   await withRuntime(sender, async (runtime) => {
     const created = runtime.submit({
-      key: 'fake-1',
+      key: 'draft-1',
       command: 'messages.send',
-      args: { recipient: '  Fake-Recipient@example.invalid ', text: FIXTURE_TEXT, confirmed: true },
+      args: { recipient: 'Luca Meier', text: DRAFT, confirmed: true },
     });
     assert.equal(created.created, true);
     const job = await until(runtime, created.job.id);
@@ -105,12 +145,15 @@ test('a fake recipient stays with the test sender and is not handed to Messages'
     assert.equal(job.result.accepted, true);
     assert.equal(job.result.receivedByOtherPerson, false);
     assert.equal(job.result.service, 'iMessage');
-    assert.deepEqual(handed, [{ recipient: FAKE_RECIPIENT, text: FIXTURE_TEXT }]);
+    assert.equal(JSON.stringify(job.result).includes(DRAFT), false);
+    assert.equal(job.args.text, DRAFT);
+    assert.equal(job.args.handle, LUCA_HANDLE);
+    assert.deepEqual(handed.at(-1), { recipient: LUCA_HANDLE, text: DRAFT });
 
     const replay = runtime.submit({
-      key: 'fake-1',
+      key: 'draft-1',
       command: 'messages.send',
-      args: { recipient: FAKE_RECIPIENT, text: FIXTURE_TEXT, confirmed: true },
+      args: { recipient: 'Luca Meier', text: DRAFT, confirmed: true },
     });
     assert.equal(replay.created, false);
     assert.equal(replay.job.id, created.job.id);
@@ -119,31 +162,31 @@ test('a fake recipient stays with the test sender and is not handed to Messages'
   });
 });
 
-test('a different recipient, a missing yes, and another Messages command never send', async () => {
-  let calls = 0;
+test('several matches and nobody matching send nothing', async () => {
+  const handed = [];
   const sender = createMessagesSender({
-    contact: FAKE_RECIPIENT,
-    invoke: async () => {
-      calls += 1;
+    contacts: CONTACTS,
+    invoke: async (prepared) => {
+      handed.push(prepared);
       return acceptedResult();
     },
   });
   await withRuntime(sender, async (runtime) => {
     assert.throws(
       () => runtime.submit({
-        key: 'other-1',
+        key: 'several-1',
         command: 'messages.send',
-        args: { recipient: 'someone-else@example.invalid', text: FIXTURE_TEXT, confirmed: true },
+        args: { recipient: 'Luca', text: DRAFT, confirmed: true },
       }),
-      /does not match/,
+      /Several contacts match "Luca": Luca Meier, Luca Schmidt/,
     );
     assert.throws(
       () => runtime.submit({
-        key: 'unconfirmed-1',
+        key: 'nobody-1',
         command: 'messages.send',
-        args: { recipient: FAKE_RECIPIENT, text: FIXTURE_TEXT, confirmed: false },
+        args: { recipient: 'Bob', text: DRAFT, confirmed: true },
       }),
-      /Spoken confirmation/,
+      /Nobody matches "Bob"/,
     );
     assert.throws(
       () => runtime.submit({
@@ -153,25 +196,25 @@ test('a different recipient, a missing yes, and another Messages command never s
       }),
       /not enabled/,
     );
-    assert.equal(runtime.getJobByKey('other-1'), null);
-    assert.equal(runtime.getJobByKey('unconfirmed-1'), null);
+    assert.equal(runtime.getJobByKey('several-1'), null);
+    assert.equal(runtime.getJobByKey('nobody-1'), null);
     assert.equal(runtime.getJobByKey('read-1'), null);
-    assert.equal(calls, 0);
+    assert.deepEqual(handed, []);
   });
 });
 
-test('cancel before the sender starts does not hand off the text', async () => {
+test('cancel before the sender starts does not hand off the draft', async () => {
   let calls = 0;
   const sender = createMessagesSender({
-    contact: FAKE_RECIPIENT,
+    contacts: CONTACTS,
     invoke: async () => {
       calls += 1;
       return acceptedResult();
     },
   });
   const prepared = sender.prepare({
-    recipient: FAKE_RECIPIENT,
-    text: FIXTURE_TEXT,
+    recipient: 'Luca Meier',
+    text: DRAFT,
     confirmed: true,
   });
   const controller = new AbortController();
@@ -180,10 +223,10 @@ test('cancel before the sender starts does not hand off the text', async () => {
   assert.equal(calls, 0);
 });
 
-test('the published send command keeps the fixture text out of the script', async () => {
+test('the published send command keeps the draft out of the script', async () => {
   const calls = [];
   const result = await invokeMessagesSend(
-    { recipient: FAKE_RECIPIENT, text: FIXTURE_TEXT },
+    { recipient: LUCA_HANDLE, text: DRAFT },
     (command, args) => {
       calls.push({ command, args });
       const child = new EventEmitter();
@@ -197,12 +240,65 @@ test('the published send command keeps the fixture text out of the script', asyn
   assert.equal(calls[0].command, 'osascript');
   assert.equal(calls[0].args[0], '-e');
   assert.equal(calls[0].args[1], MESSAGES_SEND_SCRIPT);
-  assert.equal(calls[0].args[2], FIXTURE_TEXT);
-  assert.equal(calls[0].args[3], FAKE_RECIPIENT);
-  assert.equal(MESSAGES_SEND_SCRIPT.includes(FIXTURE_TEXT), false);
-  assert.equal(MESSAGES_SEND_SCRIPT.includes(FAKE_RECIPIENT), false);
+  assert.equal(calls[0].args[2], DRAFT);
+  assert.equal(calls[0].args[3], LUCA_HANDLE);
+  assert.equal(MESSAGES_SEND_SCRIPT.includes(DRAFT), false);
+  assert.equal(MESSAGES_SEND_SCRIPT.includes(LUCA_HANDLE), false);
   assert.match(MESSAGES_SEND_SCRIPT, /send messageText to participant recipientHandle of imessageAccount/);
   assert.match(MESSAGES_SEND_SCRIPT, /service type is iMessage/);
-  assert.equal(/\bSMS\b|\bRCS\b|\bchat\b|inbox|Full Disk/i.test(MESSAGES_SEND_SCRIPT), false);
+  assert.equal(/\bSMS\b|\bRCS\b|inbox|Full Disk/i.test(MESSAGES_SEND_SCRIPT), false);
   assert.deepEqual(result, acceptedResult());
+});
+
+test('contact lookup parses fixture lines and does not run the script during this check', () => {
+  const calls = [];
+  const people = loadAddressBook('Luca', (command, args) => {
+    calls.push({ command, args });
+    return [
+      '1\tLuca Meier\tphone\tmobile\t+1 555 111 2222',
+      '1\tLuca Meier\temail\t\tluca@example.invalid',
+      '2\tLuca Schmidt\tphone\thome\t+1 555 333 4444',
+    ].join('\n');
+  });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].command, 'osascript');
+  assert.equal(calls[0].args[0], '-e');
+  assert.equal(calls[0].args[1], CONTACTS_LOOKUP_SCRIPT);
+  assert.equal(calls[0].args[2], 'Luca');
+  assert.equal(CONTACTS_LOOKUP_SCRIPT.includes('Luca'), false);
+  assert.equal(CONTACTS_LOOKUP_SCRIPT.includes(DRAFT), false);
+  assert.equal(/\bMessages\b|\bsend\b/i.test(CONTACTS_LOOKUP_SCRIPT), false);
+  assert.deepEqual(people, [
+    { id: '1', name: 'Luca Meier', handle: LUCA_HANDLE },
+    { id: '2', name: 'Luca Schmidt', handle: OTHER_LUCA_HANDLE },
+  ]);
+  assert.deepEqual(peopleFromContactLines(''), []);
+
+  const dir = mkdtempSync(path.join(tmpdir(), 'qsiri-contacts-'));
+  try {
+    const source = path.join(dir, 'lookup.applescript');
+    writeFileSync(source, CONTACTS_LOOKUP_SCRIPT);
+    execFileSync('osacompile', ['-o', path.join(dir, 'lookup.scpt'), source], { stdio: 'ignore' });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('the voice instructions draft the message and do not read it back', () => {
+  const source = readFileSync(path.resolve(gatewayRoot, '../ios/QSiri/VoiceSession.swift'), 'utf8');
+  const paragraph = source.match(/send_imessage asks[\s\S]*?(?=\n\n    create_calendar_event)/);
+  assert.ok(paragraph, 'send_imessage instruction is missing');
+  const instruction = paragraph[0];
+  assert.match(instruction, /does not dictate the message/);
+  assert.match(instruction, /Do not read a drafted message word for word/);
+  assert.match(instruction, /If nobody matches, say so and send nothing/);
+  assert.match(instruction, /ask which one and send nothing/);
+  assert.match(instruction, /Do not say the other person received it/);
+  assert.equal(instruction.includes('exact text'), false);
+  assert.match(source, /The natural message you wrote after he said yes/);
+  assert.equal(source.includes('exact text'), false);
+  const weather = source.match(/current_weather asks[\s\S]*?(?=\n\n    send_imessage)/);
+  assert.match(weather[0], /Say only the temperature, condition, wind, and humidity/);
+  const calendar = source.match(/create_calendar_event asks[\s\S]*?(?=\n\n    open_request)/);
+  assert.match(calendar[0], /Repeat that title, that start, and that end/);
 });

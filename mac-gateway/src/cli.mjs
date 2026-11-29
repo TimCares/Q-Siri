@@ -56,7 +56,7 @@ try {
   fail(error.message);
 }
 
-const messages = createMessagesSender({ contact: process.env.QSIRI_IMESSAGE_CONTACT ?? '' });
+const messages = createMessagesSender();
 const repoRoot = path.resolve(gatewayRoot, '..');
 const hindsightUrl = process.env.QSIRI_HINDSIGHT_URL ?? null;
 const calendar = createCalendar();
@@ -83,7 +83,7 @@ server.on('listening', () => {
     maxRunning,
     maxQueued,
     geminiKeyConfigured: liveMinter.configured,
-    imessageContactNamed: messages.contactNamed,
+    imessageAddressBook: messages.usesAddressBook,
     calendarCommand: calendar.usesCalendarCommand,
   }));
 });

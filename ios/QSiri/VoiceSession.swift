@@ -16,7 +16,7 @@ final class VoiceSession: ObservableObject {
 
     current_weather asks the Mac for the current weather in one place. When the user asks about the weather now, call current_weather once with the place they named. If they did not name a place, ask which city. Do not guess one. Say only the temperature, condition, wind, and humidity in the tool result. If the result says it failed, is still running, or the Mac is unreachable, say that and do not describe any weather. You have no forecast; say so if asked.
 
-    send_imessage asks the Mac to send one iMessage. Ask for one recipient and the exact text when either is missing. The recipient is the phone number or email the user says. Do not invent either. Repeat that recipient and that exact text, then wait. Call send_imessage only after the user says yes to that same recipient and that same text. Call it once. If the result says Messages accepted the request, say that. Do not say the other person received it. If the result says the test contact is not named, or the recipient was refused, say that and stop. Do not call the tool again for that request. The same yes must not send twice. A different message needs its own recipient, text, repeat, and yes.
+    send_imessage asks the Mac to send one iMessage to a contact Tim names. He does not dictate the message. When he asks you to text someone, say one short confirmation of who you will text and what you will ask or tell them, such as that you will text Luca to ask how he is today. Do not read a drafted message word for word. Do not ask him for the wording. Wait. After he says yes, write a natural message yourself and call send_imessage once with that contact's name and that draft. Call it once for that yes. If several contacts match, ask which one and send nothing. After he names one of them, call send_imessage once with that person's name and the same draft. If nobody matches, say so and send nothing. Do not invent a phone number or an email. If the result says Messages accepted the request, say that. Do not say the other person received it. The same yes must not send twice. A later message needs its own confirmation and its own yes.
 
     create_calendar_event asks the Mac to create one calendar event. Ask for a title, a start, and an end when any is missing. Do not invent them. Repeat that title, that start, and that end, then wait. Call create_calendar_event only after the user says yes to that same title and those same times. Call it once. Calendar may need a few seconds to open; say you are adding it and wait for the result. Pass start and end as ISO-8601 datetimes, for example 2026-11-29T16:00. If the result says Calendar created the event, say the title and the times it recorded. The same yes must not create a second event. A different event needs its own title, times, repeat, and yes.
 
@@ -742,17 +742,17 @@ final class VoiceSession: ObservableObject {
                         ],
                         [
                             "name": SendIMessage.functionName,
-                            "description": "Send one iMessage after the user has heard the recipient and the exact text and said yes. Call it once. accepted means Messages took the request. It does not mean the other person received it.",
+                            "description": "Send one iMessage after Tim has heard who you will text and said yes. You write the message. Call it once. accepted means Messages took the request. It does not mean the other person received it.",
                             "parameters": [
                                 "type": "OBJECT",
                                 "properties": [
                                     "recipient": [
                                         "type": "STRING",
-                                        "description": "The phone number or email the user confirmed.",
+                                        "description": "The contact name Tim confirmed. Use the name he said.",
                                     ],
                                     "text": [
                                         "type": "STRING",
-                                        "description": "The exact text the user confirmed.",
+                                        "description": "The natural message you wrote after he said yes. Do not read this aloud.",
                                     ],
                                 ],
                                 "required": ["recipient", "text"],
@@ -940,7 +940,7 @@ final class VoiceSession: ObservableObject {
                 "status": "refused",
                 "accepted": false,
                 "receivedByOtherPerson": false,
-                "error": "Ask for the missing recipient or exact text, repeat both, and wait for yes. Nothing was sent.",
+                "error": "Say who the message is for, write it after he says yes, and send nothing until then.",
             ]
             Task { [weak self] in
                 guard let self, self.generation == generationAtCall, self.active, let sender = self.sender else { return }
@@ -1458,11 +1458,12 @@ final class VoiceSession: ObservableObject {
             return "The Mac refused the gateway bearer. Nothing was sent."
         case .commandRejected(let message):
             let folded = message.lowercased()
-            if folded.contains("not named") {
-                return "The Mac will not send until the test contact is named."
-            }
-            if folded.contains("does not match") {
-                return "That recipient is not the named test contact. Nothing was sent."
+            if folded.contains("nobody matches")
+                || folded.contains("several contacts")
+                || folded.contains("no imessage address")
+                || folded.contains("contacts could not be read")
+                || folded.contains("no longer matches") {
+                return message
             }
             if folded.contains("confirmation") {
                 return "The Mac is still waiting for a spoken yes. Nothing was sent."

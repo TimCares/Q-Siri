@@ -260,9 +260,17 @@ async function main() {
     assert(badSleep.status === 400, 'invalid sleep was accepted');
     const unknown = await request(base, 'POST', '/v1/commands', { key: 'shell-1', command: 'shell', args: {} });
     assert(unknown.status === 400, 'unknown command was accepted');
-    const messages = await request(base, 'POST', '/v1/commands', { key: 'msg-1', command: 'messages.send', args: { text: 'hello' } });
+    const messages = await request(base, 'POST', '/v1/commands', {
+      key: 'msg-1',
+      command: 'messages.send',
+      args: {
+        recipient: 'Luca',
+        text: 'Hey Luca, how are you doing today?',
+        confirmed: false,
+      },
+    });
     const messagesLookup = await request(base, 'GET', '/v1/jobs?requestKey=msg-1');
-    assert(messages.status === 400 && messages.json.error.includes('not named'), 'unnamed contact did not refuse send');
+    assert(messages.status === 400 && messages.json.error.includes('confirmation'), 'unconfirmed draft was not refused');
     assert(messagesLookup.status === 404, 'rejected messages command created a job');
     evidence.scenarios.messagesCommandRejected = true;
 
