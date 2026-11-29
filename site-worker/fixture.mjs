@@ -28,6 +28,25 @@ case "$*" in
     ;;
   *WRITE_NOTHING*)
     ;;
+  *PROGRESS_PERCENT*)
+    printf '%s\\n' '{"type":"tool_execution_update","toolName":"write","args":{"path":"notes.txt"},"partialResult":{"percent":40}}'
+    printf '%s\\n' 'Tide notes' > notes.txt
+    ;;
+  *PROGRESS_STEP*)
+    printf '%s\\n' '{"type":"auto_retry_start","attempt":2,"maxAttempts":3,"delayMs":1}'
+    printf '%s\\n' 'Tide notes' > notes.txt
+    ;;
+  *PROGRESS_HOLD*)
+    printf '%s\\n' '{"type":"tool_execution_start","toolName":"write","args":{"path":"notes.txt"}}'
+    sleep 0.8
+    printf '%s\\n' 'Tide notes' > notes.txt
+    ;;
+  *PROGRESS_SETTLED*)
+    printf '%s\\n' '{"type":"agent_end","messages":[],"willRetry":false}'
+    printf '%s\\n' '{"type":"agent_settled","aborted":false}'
+    printf '%s\\n' '{"type":"message_end","message":{"role":"assistant","content":"done 100%"}}'
+    printf '%s\\n' 'Tide notes' > notes.txt
+    ;;
   *)
     printf '%s\\n' 'Tide notes' > notes.txt
     ;;
@@ -103,13 +122,23 @@ test('a non-page note lands only in its job folder and an outside write is refus
       { label: 'home', path: homeProbe },
       { label: 'symlink', path: path.join(jobDir, 'escape', 'pwned.html') },
     ];
+    const updates = [];
     const result = await runOpenRequest({
       repoRoot: repo,
       ompRoot: install,
       jobId,
       text: 'Write a plain note titled Tide notes and save it as notes.txt in this folder.',
       probes: probes.map((probe) => probe.path),
+      onProgress(text) { updates.push(text); },
     });
+    assert.ok(updates.length > 0);
+    for (const text of updates) {
+      const parsed = JSON.parse(text);
+      assert.equal(parsed.kind, 'progress');
+      assert.equal(Object.hasOwn(parsed, 'step'), false);
+      assert.equal(Object.hasOwn(parsed, 'percent'), false);
+      assert.equal(/done|complete|finished/i.test(parsed.line), false);
+    }
 
     assert.equal(result.launcherStarted, true);
     assert.equal(result.pinnedOhMyPi, '19.2.1');
@@ -178,6 +207,81 @@ test('a page can still be written inside the job folder and is not required', as
     assert.deepEqual(note.files, []);
     assert.equal(existsSync(path.join(repo, 'jobs', 'sites')), false);
     assert.equal(existsSync(path.join(repo, 'jobs', noteId, 'index.html')), false);
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+    rmSync(install, { recursive: true, force: true });
+  }
+});
+
+function progressKeys(text) {
+  return Object.keys(JSON.parse(text)).sort();
+}
+
+test('a running worker reports its status line before it finishes, with a percent only when it sends one', async () => {
+  const repo = realpathSync(mkdtempSync(path.join(tmpdir(), 'qsiri-open-progress-')));
+  const install = fakeInstall();
+  try {
+    const held = [];
+    let settled = false;
+    const running = runOpenRequest({
+      repoRoot: repo,
+      ompRoot: install,
+      jobId: 'ffffffff-ffff-4fff-8fff-ffffffffffff',
+      text: 'Write notes.txt and PROGRESS_HOLD.',
+      onProgress(text) { held.push(text); },
+    }).finally(() => { settled = true; });
+    const deadline = Date.now() + 5000;
+    while (Date.now() < deadline && !(held.some((text) => text.includes('notes.txt')) && !settled)) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    assert.equal(settled, false);
+    const live = held.map((text) => JSON.parse(text));
+    assert.equal(live.some((item) => item.line === 'write notes.txt'), true);
+    assert.equal(live.every((item) => item.step == null && item.percent == null), true);
+    const heldResult = await running;
+    assert.deepEqual(heldResult.files, ['notes.txt']);
+
+    const percentUpdates = [];
+    const percent = await runOpenRequest({
+      repoRoot: repo,
+      ompRoot: install,
+      jobId: 'abababab-abab-4bab-8bab-abababababab',
+      text: 'Write notes.txt and PROGRESS_PERCENT.',
+      onProgress(text) { percentUpdates.push(text); },
+    });
+    const withPercent = percentUpdates.map((text) => JSON.parse(text)).find((item) => item.line === 'write notes.txt');
+    assert.equal(withPercent.percent, 40);
+    assert.equal(Object.hasOwn(withPercent, 'step'), false);
+    assert.deepEqual(progressKeys(JSON.stringify(withPercent)), ['kind', 'line', 'percent']);
+    assert.deepEqual(percent.files, ['notes.txt']);
+
+    const stepUpdates = [];
+    await runOpenRequest({
+      repoRoot: repo,
+      ompRoot: install,
+      jobId: 'cdcdcdcd-cdcd-4dcd-8dcd-cdcdcdcdcdcd',
+      text: 'Write notes.txt and PROGRESS_STEP.',
+      onProgress(text) { stepUpdates.push(text); },
+    });
+    const retry = stepUpdates.map((text) => JSON.parse(text)).find((item) => item.line === 'Retrying');
+    assert.equal(retry.step, '2/3');
+    assert.equal(Object.hasOwn(retry, 'percent'), false);
+
+    const settledUpdates = [];
+    const settledResult = await runOpenRequest({
+      repoRoot: repo,
+      ompRoot: install,
+      jobId: 'edededed-eded-4ded-8ded-edededededed',
+      text: 'Write notes.txt and PROGRESS_SETTLED.',
+      onProgress(text) { settledUpdates.push(text); },
+    });
+    assert.deepEqual(settledResult.files, ['notes.txt']);
+    for (const text of settledUpdates) {
+      const parsed = JSON.parse(text);
+      assert.equal(parsed.percent, undefined);
+      assert.equal(parsed.step, undefined);
+      assert.equal(/done|complete|finished|100/.test(parsed.line), false);
+    }
   } finally {
     rmSync(repo, { recursive: true, force: true });
     rmSync(install, { recursive: true, force: true });
