@@ -35,7 +35,11 @@ The same yes does not send twice. A different message needs its own repeat and y
 
 ## One open-ended request
 
-Use the same Mac session. Say the request in your own words, for example a small page. The voice should say it has started and keep talking. The line under the status names a local file path only after that file exists. A spoken request on a phone has not been run for this handoff yet.
+Use the same Mac session. Say the request in your own words, for example a small page. The voice should say it has started and keep talking. `open_request` is declared non-blocking, so the microphone stays open and the conversation goes on while the Mac works.
+
+While the job runs, the line under the status shows the Mac's own progress line, for example `Still running: write notes.txt, step 2 of 5.` A step or percent appears only when the worker sent one. Until the first progress line arrives, the line stays `Working on that.` The voice hears a progress line at most once every 15 seconds, never the same line twice, and not in the first 15 seconds. Each one is a tool update that says the job is still running. It waits until nobody is talking. A percent of 100 is still running. When the worker exits, the line and the voice give the real result: a local file path only after that file exists, or the failure. The last progress line is not repeated as the result.
+
+A spoken request on a phone has not been run for this handoff yet. Non-blocking calls with progress updates are documented for `gemini-3.8-live`, but this build has not run them in a live session.
 
 ## Install on Tim’s iPhone
 

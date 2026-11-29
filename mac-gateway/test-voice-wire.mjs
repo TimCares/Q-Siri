@@ -8,6 +8,8 @@ import { createLiveMinter, liveTokenBody } from './src/live-token.mjs';
 import { openLedger, resolveStateDir } from './src/ledger.mjs';
 import { createRuntime } from './src/runtime.mjs';
 import { startServer } from './src/server.mjs';
+import { prepareOpenArgs } from './src/open-request.mjs';
+import { formatProgress } from '../site-worker/progress.mjs';
 
 const gatewayRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)));
 const API_KEY = 'fake-gemini-key-must-not-leak';
@@ -32,12 +34,12 @@ async function request(base, token, method, pathname, body) {
   return { status: response.status, text, json };
 }
 
-async function withGateway(mintLiveToken, run) {
+async function withGateway(mintLiveToken, run, runtimeOptions) {
   mkdirSync(path.join(gatewayRoot, '.state'), { recursive: true });
   const stateParent = mkdtempSync(path.join(gatewayRoot, '.state', 'voice-wire-'));
   const stateDir = resolveStateDir(gatewayRoot, stateParent);
   const ledger = openLedger(stateDir);
-  const runtime = createRuntime(ledger);
+  const runtime = createRuntime(ledger, runtimeOptions);
   const server = startServer({
     host: '127.0.0.1',
     port: 0,
@@ -250,6 +252,54 @@ test('voice current_weather call runs weather.current once and replays the same 
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test('the phone job poll carries open.request progress while running and the result after exit', async () => {
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const requests = {
+    prepare: prepareOpenArgs,
+    async run(args, signal, progress) {
+      progress(formatProgress({ line: 'write notes.txt', step: '2/5', percent: 100 }));
+      await gate;
+      return { previewPath: null, files: ['notes.txt'] };
+    },
+  };
+  await withGateway(null, async ({ base }) => {
+    const created = await request(base, GATEWAY_TOKEN, 'POST', '/v1/commands', {
+      key: 'live:open-progress',
+      command: 'open.request',
+      args: { text: 'Write a note' },
+    });
+    assert.equal(created.status, 201);
+    const id = created.json.job.id;
+    let live = null;
+    for (let attempt = 0; attempt < 40; attempt += 1) {
+      live = (await request(base, GATEWAY_TOKEN, 'GET', `/v1/jobs/${id}`)).json.job;
+      if (live.progress) break;
+      await delay(20);
+    }
+    assert.equal(live.status, 'running');
+    assert.equal(live.result, null);
+    assert.deepEqual(JSON.parse(live.progress), {
+      kind: 'progress',
+      line: 'write notes.txt',
+      step: '2/5',
+      percent: 100,
+    });
+
+    release();
+    let done = live;
+    for (let attempt = 0; attempt < 40 && done.status === 'running'; attempt += 1) {
+      await delay(20);
+      done = (await request(base, GATEWAY_TOKEN, 'GET', `/v1/jobs/${id}`)).json.job;
+    }
+    assert.equal(done.status, 'completed');
+    assert.deepEqual(done.result, { previewPath: null, files: ['notes.txt'] });
+    assert.equal(done.executionCount, 1);
+    // The last line stays on the finished row. The phone reads progress only while the job is running.
+    assert.equal(JSON.parse(done.progress).line, 'write notes.txt');
+  }, { requests });
 });
 
 test('messages stay rejected and an unconfigured mint does not create a job', async () => {
