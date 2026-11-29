@@ -34,6 +34,32 @@ enum OpenStop {
     static let idleLine = "Nothing is running."
 }
 
+enum OpenResume {
+    /// A lost check is not a failed job. The same id is read again.
+    static let uncheckedLine = "The same request is still open. The Mac could not be checked just now."
+}
+
+/// The open-request id the phone already has. It survives a new voice session.
+enum OpenJobStore {
+    private static let key = "qsiri.open.job.id"
+
+    static func load() -> String? {
+        let value = UserDefaults.standard.string(forKey: key)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return value.isEmpty ? nil : value
+    }
+
+    static func save(_ id: String) {
+        let value = id.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty else { return }
+        UserDefaults.standard.set(value, forKey: key)
+    }
+
+    static func clear() {
+        UserDefaults.standard.removeObject(forKey: key)
+    }
+}
+
 enum CurrentWeather {
     static let functionName = "current_weather"
     static let command = "weather.current"
@@ -125,6 +151,7 @@ struct GatewayProgress: Equatable {
 
 struct GatewayJob {
     let id: String
+    let command: String?
     let status: String
     let result: Any?
     let error: String?
@@ -160,10 +187,11 @@ struct GatewayJob {
         let rawResult = job["result"]
         let result: Any? = (rawResult == nil || rawResult is NSNull) ? nil : rawResult
         let error = job["error"] as? String
-        let parsed = GatewayJob(id: id, status: status, result: result, error: error,
+        let command = job["command"] as? String
+        let parsed = GatewayJob(id: id, command: command, status: status, result: result, error: error,
                                 executionCount: executionCount, progress: nil)
         guard !parsed.isTerminal else { return parsed }
-        return GatewayJob(id: id, status: status, result: result, error: error,
+        return GatewayJob(id: id, command: command, status: status, result: result, error: error,
                           executionCount: executionCount, progress: GatewayProgress.parse(job["progress"]))
     }
 }
@@ -258,23 +286,37 @@ final class GatewayEndpoint {
         return try await poll(job)
     }
 
-    /// Submits one open-ended request. The same request key always returns the original job.
-    /// `onAccepted` runs once the job id exists, before the poll. `onProgress` runs on every poll
-    /// that still finds the job running with a worker status line.
+    /// Reads one job by the id the phone already has. This does not submit words.
+    /// A lost connection is checked again with that same id.
+    func readJob(id: String) async throws -> GatewayJob {
+        do {
+            return try await fetchJob(id: id)
+        } catch GatewayError.unreachable {
+            return try await fetchJob(id: id)
+        }
+    }
+
+    /// Submits one open-ended request, or reads `resumeJobID` when the phone already has it.
+    /// The resume path does not submit the words. `onAccepted` runs once the job id exists,
+    /// before the poll. `onProgress` runs on every poll that still finds the job running
+    /// with a worker status line.
     func runOpen(
         requestKey: String,
         text: String,
+        resumeJobID: String? = nil,
         onAccepted: ((GatewayJob) async -> Void)? = nil,
         onProgress: ((GatewayProgress) async -> Void)? = nil
     ) async throws -> GatewayJob {
-        let job: GatewayJob
-        do {
-            job = try await submitOpen(requestKey: requestKey, text: text)
-        } catch GatewayError.unreachable {
-            job = try await submitOpen(requestKey: requestKey, text: text)
+        if let resumeJobID {
+            let job = try await readJob(id: resumeJobID)
+            if let onAccepted { await onAccepted(job) }
+            if job.isTerminal { return job }
+            return try await poll(job, seconds: 180, onProgress: onProgress, sameJobOnLoss: true)
         }
+        let job = try await submitOpenKeepingCount(requestKey: requestKey, text: text)
         if let onAccepted { await onAccepted(job) }
-        return try await poll(job, seconds: 180, onProgress: onProgress)
+        if job.isTerminal { return job }
+        return try await poll(job, seconds: 180, onProgress: onProgress, sameJobOnLoss: true)
     }
 
     /// Cancels one open request. The same id stops once on the Mac. A finished job is left alone.
@@ -349,6 +391,19 @@ final class GatewayEndpoint {
         return job
     }
 
+    /// Posts once. If that response is lost, the next check reads the same key and does not post the words again.
+    /// A second post happens only when the Mac has no job for the key.
+    private func submitOpenKeepingCount(requestKey: String, text: String) async throws -> GatewayJob {
+        do {
+            return try await submitOpen(requestKey: requestKey, text: text)
+        } catch GatewayError.unreachable {
+            if let existing = try? await fetchJobByKey(requestKey) {
+                return existing
+            }
+            return try await submitOpen(requestKey: requestKey, text: text)
+        }
+    }
+
     private func submitWeather(requestKey: String, location: String) async throws -> GatewayJob {
         let (status, payload) = try await send(
             method: "POST",
@@ -380,7 +435,8 @@ final class GatewayEndpoint {
     private func poll(
         _ initial: GatewayJob,
         seconds: Int = 30,
-        onProgress: ((GatewayProgress) async -> Void)? = nil
+        onProgress: ((GatewayProgress) async -> Void)? = nil,
+        sameJobOnLoss: Bool = false
     ) async throws -> GatewayJob {
         var job = initial
         let deadline = ContinuousClock.now.advanced(by: .seconds(seconds))
@@ -390,6 +446,7 @@ final class GatewayEndpoint {
             do {
                 job = try await fetchJob(id: job.id)
             } catch GatewayError.unreachable {
+                if sameJobOnLoss { continue }
                 job = try await fetchJob(id: job.id)
             }
         }
@@ -398,6 +455,17 @@ final class GatewayEndpoint {
 
     private func fetchJob(id: String) async throws -> GatewayJob {
         let (status, payload) = try await send(method: "GET", path: "/v1/jobs/\(id)", body: nil)
+        guard status == 200, let job = GatewayJob.parse(envelope: payload) else {
+            throw failure(status: status, payload: payload, mint: false)
+        }
+        return job
+    }
+
+    private func fetchJobByKey(_ requestKey: String) async throws -> GatewayJob {
+        var allowed = CharacterSet.urlQueryAllowed
+        allowed.remove(charactersIn: "+&=?#")
+        let encoded = requestKey.addingPercentEncoding(withAllowedCharacters: allowed) ?? requestKey
+        let (status, payload) = try await send(method: "GET", path: "/v1/jobs?requestKey=\(encoded)", body: nil)
         guard status == 200, let job = GatewayJob.parse(envelope: payload) else {
             throw failure(status: status, payload: payload, mint: false)
         }

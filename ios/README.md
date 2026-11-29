@@ -49,6 +49,17 @@ While an open request is running, say stop. The phone calls that cancel once. Th
 
 A spoken stop on a phone has not been run for this handoff. The Mac path is covered by `node --test mac-gateway/test-open-cancel.mjs` and `node --test site-worker/fixture.mjs`.
 
+## Same open request after the phone loses the Mac
+
+Rebuild the iPhone app after this change. The gateway already serves `GET /v1/jobs/:id` on current main, so this branch does not require a gateway restart unless the running process is older than that route. Do not send a message. Do not run this on a phone for this handoff.
+
+1. Start an open request and leave it running.
+2. Drop the phone's connection to the Mac, or stop the voice session and tap Start again.
+3. The line under the status is that same job's real status. The phone does not send the words a second time. `executionCount` stays the same.
+4. When the job is already finished, Start does not run it again. With nothing running, Start is unchanged.
+
+Local result: go for this reconnect check. `node --test mac-gateway/test-open-resume.mjs` reads the same job id and does not submit again. No-go for a phone session: this was not run on a phone and was not run with a live model. Xcode was not run.
+
 ## Install on Tim’s iPhone
 
 1. Open `ios/QSiri.xcodeproj` in Xcode 27.2. Select the QSiri scheme, Signing & Capabilities, your existing development team, and a unique bundle identifier if needed. No paid account purchase is required by this project. Use the existing signing access available to you.
