@@ -234,6 +234,16 @@ function sandboxedMain() {
   });
 }
 
+function killWorker(child) {
+  const pid = child.pid;
+  if (pid == null) return;
+  try {
+    process.kill(-pid, 'SIGKILL');
+  } catch {
+    try { child.kill('SIGKILL'); } catch { /* already exited */ }
+  }
+}
+
 function runSandboxed({ jobDir, text, bun, cli, probes, signal, onProgress }) {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) {
@@ -247,6 +257,7 @@ function runSandboxed({ jobDir, text, bun, cli, probes, signal, onProgress }) {
       ENTRY,
       'sandboxed-run',
     ], {
+      detached: true,
       env: {
         PATH: '/usr/bin:/bin',
         QSIRI_OPEN_JOB: jobDir,
@@ -292,8 +303,8 @@ function runSandboxed({ jobDir, text, bun, cli, probes, signal, onProgress }) {
         if (typeof parsed?.ok === 'boolean') report = parsed;
       }
     };
-    const timer = setTimeout(() => child.kill('SIGKILL'), 150000);
-    const onAbort = () => child.kill('SIGKILL');
+    const timer = setTimeout(() => killWorker(child), 150000);
+    const onAbort = () => killWorker(child);
     signal?.addEventListener('abort', onAbort, { once: true });
     child.stdout.on('data', (chunk) => { consume(chunk, false); });
     child.stderr.on('data', (chunk) => { stderr += chunk; });

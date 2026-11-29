@@ -1,6 +1,6 @@
 # Q-Siri native voice prototype
 
-All app code lives in this subdirectory. Native SwiftUI, iOS 17+, no package dependencies. This is a reviewable implementation candidate. Voice on hardware was proved in the earlier iPhone session. This build calls the Mac during a live conversation. `mac_ping` submits `test.ping`. `current_weather` submits `weather.current` with the place the user named and speaks only the Mac's result. `send_imessage` submits one confirmed `messages.send` after the voice repeats the recipient and the exact text and hears yes. `open_request` submits `open.request` with the user's words and says a local file path only when the Mac result includes one. A slow gateway call is polled off the microphone loop. The same Gemini function-call id keeps the same gateway request key.
+All app code lives in this subdirectory. Native SwiftUI, iOS 17+, no package dependencies. This is a reviewable implementation candidate. Voice on hardware was proved in the earlier iPhone session. This build calls the Mac during a live conversation. `mac_ping` submits `test.ping`. `current_weather` submits `weather.current` with the place the user named and speaks only the Mac's result. `send_imessage` submits one confirmed `messages.send` after the voice repeats the recipient and the exact text and hears yes. `open_request` submits `open.request` with the user's words and says a local file path only when the Mac result includes one. `stop_request` cancels the running open request once. A slow gateway call is polled off the microphone loop. The same Gemini function-call id keeps the same gateway request key.
 
 ## Spoken ping
 
@@ -40,6 +40,14 @@ Use the same Mac session. Say the request in your own words, for example a small
 While the job runs, the line under the status shows the Mac's own progress line, for example `Still running: write notes.txt, step 2 of 5.` A step or percent appears only when the worker sent one. Until the first progress line arrives, the line stays `Working on that.` The voice hears a progress line at most once every 15 seconds, never the same line twice, and not in the first 15 seconds. Each one is a tool update that says the job is still running. It waits until nobody is talking. A percent of 100 is still running. When the worker exits, the line and the voice give the real result: a local file path only after that file exists, or the failure. The last progress line is not repeated as the result.
 
 A spoken request on a phone has not been run for this handoff yet. Non-blocking calls with progress updates are documented for `gemini-3.8-live`, but this build has not run them in a live session.
+
+## Spoken stop
+
+Restart the gateway after this build so `POST /v1/open-requests/:id/cancel` is loaded. Rebuild the iPhone app so the session setup includes `stop_request`.
+
+While an open request is running, say stop. The phone calls that cancel once. The line under the status, and the voice, say `The request was stopped.` They do not say the work finished, and they do not name a file. If nothing is running, they say `Nothing is running.` The microphone stays open. Weather, a message, and a calendar event are not cancelled, and nothing is sent.
+
+A spoken stop on a phone has not been run for this handoff. The Mac path is covered by `node --test mac-gateway/test-open-cancel.mjs` and `node --test site-worker/fixture.mjs`.
 
 ## Install on Tim’s iPhone
 

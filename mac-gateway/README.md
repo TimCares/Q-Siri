@@ -118,7 +118,8 @@ If `geminiKeyConfigured` is false, Start tells you to set the key. With both gat
 Check the mint contract and the non-blocking ping without a phone:
 
 ```sh
-node --test mac-gateway/test-voice-wire.mjs
+node --test mac-gateway/test-voice-wire.mjs mac-gateway/test-open-cancel.mjs
+node --test site-worker/fixture.mjs
 node mac-gateway/prove.mjs
 ```
 
@@ -188,6 +189,7 @@ All routes require `Authorization: Bearer <token>`.
 | `GET /v1/jobs?requestKey=` | Same record when the phone still has the key and lost the id. |
 | `GET /v1/events?after=&jobId=` | Events with `seq` greater than `after`, up to 256. Continue from `nextAfter`. |
 | `POST /v1/jobs/:id/cancel` | Queued work becomes `cancelled` without running. Running work becomes `cancelling`, then `cancelled`. |
+| `POST /v1/open-requests/:id/cancel` | Stops that open request. An empty body only. A running worker is aborted and the job becomes `cancelled`. The job folder stays. A second cancel does not run it again. A finished job keeps its result. An unknown id is `404` and creates no job. Weather, a message, and a calendar event are `409` and stay as they were. |
 
 Commands:
 
@@ -196,7 +198,7 @@ Commands:
 - `test.fail` records a fixture failure.
 - `weather.current` with `{ "location" }` returns `{ location, temperatureC, temperatureF, condition, windKmph, humidity }` from `wttr.in`. An empty location is `400` and creates no job. A downstream failure fails the job.
 - `messages.send` with `{ "recipient", "text", "confirmed": true }` sends that one text on iMessage when `recipient` is the named test contact. The result `{ "accepted": true, "service": "iMessage", "receivedByOtherPerson": false }` means Messages accepted the request. While the contact is unnamed, the recipient differs, or `confirmed` is not true, the response is `400` and no job is created.
-- `open.request` with `{ "text" }` hands those words to pinned oh-my-pi 19.2.1 through Bun 1.4.5. Set `QSIRI_OMP_ROOT` to the existing install. The worker does not install or upgrade it. Files stay under `jobs/<job-id>/`. While the worker runs, `progress` is a short status line, plus a step or percent only when the worker sends one. The job stays `running` until the worker process finishes. `previewPath` is included only when a file exists in that folder. A page is allowed there and is not required. The folder is not published.
+- `open.request` with `{ "text" }` hands those words to pinned oh-my-pi 19.2.1 through Bun 1.4.5. Set `QSIRI_OMP_ROOT` to the existing install. The worker does not install or upgrade it. Files stay under `jobs/<job-id>/`. While the worker runs, `progress` is a short status line, plus a step or percent only when the worker sends one. The job stays `running` until the worker process finishes. `POST /v1/open-requests/:id/cancel` aborts that worker. The status becomes `cancelled`, the folder stays, and a write outside it stays refused. The same id stops once. A second cancel does not start the worker again. Cancelling a finished open request leaves its result. `previewPath` is included only when a file exists in that folder. A page is allowed there and is not required. The folder is not published.
 - Anything else, including other `messages.*` commands, is a `400` and creates no job.
 
 `executionCount` is how many times a worker actually started. Reconnect, restart, and cancel must not increase it for an existing key.

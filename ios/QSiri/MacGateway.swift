@@ -28,6 +28,12 @@ enum OpenRequest {
     }
 }
 
+enum OpenStop {
+    static let functionName = "stop_request"
+    static let stoppedLine = "The request was stopped."
+    static let idleLine = "Nothing is running."
+}
+
 enum CurrentWeather {
     static let functionName = "current_weather"
     static let command = "weather.current"
@@ -253,10 +259,12 @@ final class GatewayEndpoint {
     }
 
     /// Submits one open-ended request. The same request key always returns the original job.
-    /// `onProgress` runs on every poll that still finds the job running with a worker status line.
+    /// `onAccepted` runs once the job id exists, before the poll. `onProgress` runs on every poll
+    /// that still finds the job running with a worker status line.
     func runOpen(
         requestKey: String,
         text: String,
+        onAccepted: ((GatewayJob) async -> Void)? = nil,
         onProgress: ((GatewayProgress) async -> Void)? = nil
     ) async throws -> GatewayJob {
         let job: GatewayJob
@@ -265,7 +273,22 @@ final class GatewayEndpoint {
         } catch GatewayError.unreachable {
             job = try await submitOpen(requestKey: requestKey, text: text)
         }
+        if let onAccepted { await onAccepted(job) }
         return try await poll(job, seconds: 180, onProgress: onProgress)
+    }
+
+    /// Cancels one open request. The same id stops once on the Mac. A finished job is left alone.
+    func stopOpen(id: String) async throws -> GatewayJob {
+        let (status, payload) = try await send(
+            method: "POST",
+            path: "/v1/open-requests/\(id)/cancel",
+            body: [:]
+        )
+        guard status == 200, let job = GatewayJob.parse(envelope: payload) else {
+            throw failure(status: status, payload: payload, mint: false)
+        }
+        if job.isTerminal { return job }
+        return try await poll(job, seconds: 10)
     }
 
     /// Submits weather.current. The same request key always returns the original job.

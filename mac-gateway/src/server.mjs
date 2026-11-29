@@ -3,6 +3,7 @@ import { bearerOk } from './auth.mjs';
 
 const JOB_ID = /^\/v1\/jobs\/([0-9a-fA-F-]{36})$/;
 const CANCEL_ID = /^\/v1\/jobs\/([0-9a-fA-F-]{36})\/cancel$/;
+const OPEN_CANCEL_ID = /^\/v1\/open-requests\/([0-9a-fA-F-]{36})\/cancel$/;
 
 function send(res, status, body) {
   const payload = JSON.stringify(body);
@@ -121,6 +122,25 @@ export function startServer({ host, port, token, runtime, mintLiveToken = null }
           return;
         }
         statusCode = send(res, 200, { job });
+        return;
+      }
+      const openCancelMatch = url.pathname.match(OPEN_CANCEL_ID);
+      if (openCancelMatch) {
+        if (req.method !== 'POST') {
+          statusCode = send(res, 405, { error: 'method not allowed' });
+          return;
+        }
+        const body = await readJson(req);
+        if (body == null || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).length > 0) {
+          statusCode = send(res, 400, { error: 'Unexpected fields' });
+          return;
+        }
+        const result = runtime.cancelOpenRequest(openCancelMatch[1].toLowerCase());
+        if (!result) {
+          statusCode = send(res, 404, { error: 'job not found' });
+          return;
+        }
+        statusCode = send(res, 200, result);
         return;
       }
       const cancelMatch = url.pathname.match(CANCEL_ID);
