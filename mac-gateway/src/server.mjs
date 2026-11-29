@@ -110,6 +110,10 @@ export function startServer({ host, port, token, runtime, mintLiveToken = null }
         statusCode = send(res, 200, runtime.events(parseAfter(url), jobId));
         return;
       }
+      if (req.method === 'GET' && url.pathname === '/v1/open-requests') {
+        statusCode = send(res, 200, { requests: runtime.listOpenRequests() });
+        return;
+      }
       if (req.method === 'GET' && url.pathname === '/v1/jobs') {
         const requestKey = url.searchParams.get('requestKey');
         if (!requestKey) {

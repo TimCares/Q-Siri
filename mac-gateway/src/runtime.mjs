@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { parseCommand } from './commands.mjs';
+import { currentOpenStatus } from './open-resume.mjs';
 import { createCalendar } from './calendar.mjs';
 import { createMessagesSender } from './messages.mjs';
 
@@ -191,6 +192,13 @@ export function createRuntime(ledger, options = {}) {
     return publicJob(rowById(id));
   }
 
+  function listOpenRequests() {
+    const rows = db.prepare(
+      "SELECT * FROM jobs WHERE command = 'open.request' AND status IN ('queued', 'running', 'cancelling') ORDER BY created_at ASC",
+    ).all();
+    return rows.map((row) => currentOpenStatus(publicJob(row))).filter(Boolean);
+  }
+
   function getJobByKey(key) {
     if (typeof key !== 'string' || !REQUEST_KEY.test(key)) {
       throw httpError(400, 'Invalid request key');
@@ -285,5 +293,5 @@ export function createRuntime(ledger, options = {}) {
   }
 
   pump();
-  return { submit, getJob, getJobByKey, cancel, cancelOpenRequest, events, health, freeze };
+  return { submit, getJob, getJobByKey, listOpenRequests, cancel, cancelOpenRequest, events, health, freeze };
 }

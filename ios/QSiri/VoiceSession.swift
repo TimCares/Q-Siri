@@ -6,7 +6,7 @@ import UIKit
 @MainActor
 final class VoiceSession: ObservableObject {
     private static let systemInstructions = """
-    You are Q-Siri on Tim's iPhone. You have six Mac tools: mac_ping, current_weather, send_imessage, create_calendar_event, open_request, and stop_request.
+    You are Q-Siri on Tim's iPhone. You have seven Mac tools: mac_ping, current_weather, send_imessage, create_calendar_event, open_request, stop_request, and list_open_requests.
 
     Speak only English or German. Answer in the language of Tim's last sentence. If you are not sure which one it was, use English. Never switch to Spanish or any other language, even when a word sounds like one.
 
@@ -20,9 +20,11 @@ final class VoiceSession: ObservableObject {
 
     create_calendar_event asks the Mac to create one calendar event. Ask for a title, a start, and an end when any is missing. Do not invent them. Repeat that title, that start, and that end, then wait. Call create_calendar_event only after the user says yes to that same title and those same times. Call it once. Calendar may need a few seconds to open; say you are adding it and wait for the result. Pass start and end as ISO-8601 datetimes, for example 2026-11-29T16:00. If the result says Calendar created the event, say the title and the times it recorded. The same yes must not create a second event. A different event needs its own title, times, repeat, and yes.
 
-    open_request hands one task to the Mac, such as making a file, a presentation, or a small website. Use it only when the user clearly asks the Mac to do some work that is not a ping, the weather, an iMessage, or a calendar event. A question you can answer yourself is not a task. Before calling it, say the task back in one short sentence with the details the user gave, then wait. Call open_request only after the user says yes to that task. Pass the full task in the user's words, with every detail they gave, not a fragment. Call it once. It runs in the background. Say which task has started, in a few words, and keep the conversation going. While it runs you may get open_request updates with status running and a progress line from the Mac. Say that line in a few words and that it is still running. Progress is not a result. Even 100 percent does not mean it is finished. If no update has come, do not guess what the Mac is doing. It is finished only when an update has status completed, failed, or interrupted. Then say that result, not an earlier progress line. If the status is cancelled, say the request was stopped. Do not say the work finished, and do not invent a file. Say a local file path only when the tool result includes previewPath. If there is no previewPath, say there is no file yet. Do not invent a URL. When the user asks for another task, say it back, wait for yes, then call open_request again with that task even if another request is still running. That starts its own job. The first one keeps running. Say the new one has started. Each request gets its own result when it finishes, even while another is still running. Say that request's result then, and do not mix it with the other one. A lost connection or a new Start reads the jobs the phone already has and does not send those words again. A finished job stays finished and is not started again. A later new request can start.
+    open_request hands one task to the Mac, such as making a file, a presentation, or a small website. Use it only when the user clearly asks the Mac to do some work that is not a ping, the weather, an iMessage, or a calendar event. A question you can answer yourself is not a task. Before calling it, say the task back in one short sentence with the details the user gave, then wait. Call open_request only after the user says yes to that task. Pass the full task in the user's words, with every detail they gave, not a fragment. Call it once. It runs in the background. Say which task has started, in a few words, and keep the conversation going. While it runs you may get open_request updates with status running and a progress line from the Mac. Say that line in a few words and that it is still running. Progress is not a result. Even 100 percent does not mean it is finished. If no update has come, do not guess what the Mac is doing. It is finished only when an update has status completed, failed, cancelled, or interrupted. That update is the result. Say that result, not an earlier progress line. If the status is cancelled, say the request was stopped. If it failed or was interrupted, say that. Do not say the work finished, and do not invent a file. Say a local file path only when the tool result includes previewPath. If there is no previewPath, say there is no file yet. Do not invent a URL. When the user asks for another task, say it back, wait for yes, then call open_request again with that task even if another request is still running. That starts its own job. The first one keeps running. Say the new one has started. Each request gets its own result when it finishes, even while another is still running. Say that request's result then, and do not mix it with the other one. A lost connection or a new Start reads the jobs the phone already has and does not send those words again. A finished job stays finished and is not started again. A later new request can start.
 
     A text that starts with "Mac update:" comes from the Mac, not from the user. It is the result of an open request from before this session. Say that result in a few words, with the same rules: say a file path only when it is in the text, and say a failure, a stop, or an interruption as that.
+
+    list_open_requests asks the Mac which open requests are still queued, running, or stopping. When Tim asks what is running, what you are working on, or which tasks are on the Mac, call list_open_requests once. Say every summary it returns, including requests from earlier in the day. A summary is a status, not a result. A progress line is not a result. Do not add a file path. If it says nothing is running, say that.
 
     stop_request stops the newest open request that is still running. The others keep running. When the user says stop, call stop_request once. Do not call it to cancel the weather, a message, or a calendar event. Do not send anything. If the result summary is "The request was stopped.", say that. Do not say the work finished, and do not invent a file. If the summary is "Nothing is running.", say that. Keep listening. The microphone stays open.
 
@@ -95,6 +97,8 @@ final class VoiceSession: ObservableObject {
     private var saidOpenJobIDs = Set<String>()
     /// Finished jobs whose result is said once the voice session is ready. They stay in OpenJobStore until then.
     private var pendingOpenResults: [GatewayJob] = []
+    /// A finished result is in flight to the live model. It is not said again until that send fails.
+    private var sayingOpenJobIDs = Set<String>()
     /// Minimum gap between spoken progress updates for one request, counted from the start.
     private static let progressSpeechInterval: TimeInterval = 15
     private static let gatewayURLKey = "qsiri.gateway.url"
@@ -235,6 +239,8 @@ final class VoiceSession: ObservableObject {
                     self.activeGateway = endpoint
                     self.log("Mac minted a short-lived voice credential")
                     await self.adoptRememberedOpenJobs(endpoint)
+                    guard self.active, self.generation == id else { return }
+                    await self.adoptListedOpenRequests(endpoint)
                     guard self.active, self.generation == id else { return }
                 } catch {
                     self.stop(self.mintFailureCopy(error))
@@ -803,6 +809,14 @@ final class VoiceSession: ObservableObject {
                                 "properties": [String: String](),
                             ],
                         ],
+                        [
+                            "name": OpenList.functionName,
+                            "description": "List every open request still queued, running, or stopping on the Mac, including ones from earlier in the day. Each summary is a short status, not a result. Say every summary. Do not add a file path.",
+                            "parameters": [
+                                "type": "OBJECT",
+                                "properties": [String: String](),
+                            ],
+                        ],
                     ],
                 ]],
             ],
@@ -834,6 +848,8 @@ final class VoiceSession: ObservableObject {
                 dispatchOpen(callID: callID, args: call["args"] as? [String: Any] ?? [:])
             } else if name == OpenStop.functionName {
                 dispatchStop(callID: callID)
+            } else if name == OpenList.functionName {
+                dispatchList(callID: callID)
             } else {
                 dispatchRejectedTool(callID: callID, name: name)
             }
@@ -1136,7 +1152,7 @@ final class VoiceSession: ObservableObject {
                             "name": OpenRequest.functionName,
                             "response": response,
                             "willContinue": false,
-                            "scheduling": "WHEN_IDLE",
+                            "scheduling": "INTERRUPT",
                         ]],
                     ],
                 ])
@@ -1164,6 +1180,7 @@ final class VoiceSession: ObservableObject {
         pendingOpenCalls.removeAll()
         stoppedOpenJobIDs.removeAll()
         saidOpenJobIDs.removeAll()
+        sayingOpenJobIDs.removeAll()
         pendingOpenResults.removeAll()
     }
 
@@ -1565,8 +1582,9 @@ final class VoiceSession: ObservableObject {
 
     /// Says one finished job's real result once. A job started in this voice session answers its own
     /// open_request call. A job from an earlier session is said as a Mac update once the session is ready.
+    /// The id stays stored until the live model accepts the result. A progress line is not sent here.
     private func sayOpenResult(_ job: GatewayJob) {
-        guard job.isTerminal, !saidOpenJobIDs.contains(job.id) else { return }
+        guard job.isTerminal, !saidOpenJobIDs.contains(job.id), !sayingOpenJobIDs.contains(job.id) else { return }
         let callID = openCallIDs[job.id]
         runningOpenJobIDs.removeAll { $0 == job.id }
         openWatches[job.id]?.cancel()
@@ -1579,9 +1597,7 @@ final class VoiceSession: ObservableObject {
             if !pendingOpenResults.contains(where: { $0.id == job.id }) { pendingOpenResults.append(job) }
             return
         }
-        saidOpenJobIDs.insert(job.id)
-        stoppedOpenJobIDs.remove(job.id)
-        OpenJobStore.remove(job.id)
+        sayingOpenJobIDs.insert(job.id)
         var response = toolPayload(job)
         if job.status == "completed", let preview = previewPath(job) {
             response["previewPath"] = preview
@@ -1589,9 +1605,6 @@ final class VoiceSession: ObservableObject {
         response["summary"] = line
         let message: [String: Any]
         if let callID {
-            openCallIDs[job.id] = nil
-            openProgressShown[callID] = nil
-            openProgressSpoken[callID] = nil
             message = [
                 "toolResponse": [
                     "functionResponses": [[
@@ -1599,7 +1612,7 @@ final class VoiceSession: ObservableObject {
                         "name": OpenRequest.functionName,
                         "response": response,
                         "willContinue": false,
-                        "scheduling": "WHEN_IDLE",
+                        "scheduling": "INTERRUPT",
                     ]],
                 ],
             ]
@@ -1615,11 +1628,109 @@ final class VoiceSession: ObservableObject {
             ]
         }
         Task { [weak self] in
-            do {
-                try await sender.send(message)
-            } catch {
-                self?.log("Open request result stayed on screen; it could not be sent to the voice session")
+            var sent = false
+            for _ in 0..<3 {
+                do {
+                    try await sender.send(message)
+                    sent = true
+                    break
+                } catch {
+                    try? await Task.sleep(for: .milliseconds(250))
+                }
             }
+            guard let self else { return }
+            self.sayingOpenJobIDs.remove(job.id)
+            if sent {
+                self.saidOpenJobIDs.insert(job.id)
+                self.stoppedOpenJobIDs.remove(job.id)
+                if let callID {
+                    self.openCallIDs[job.id] = nil
+                    self.openProgressShown[callID] = nil
+                    self.openProgressSpoken[callID] = nil
+                }
+                OpenJobStore.remove(job.id)
+            } else {
+                self.log("Open request result stayed on screen; it could not be sent to the voice session")
+            }
+        }
+    }
+
+    /// Reads the Mac's current open requests and watches any this phone does not already have.
+    /// It does not submit their words. A lost list leaves the remembered jobs alone.
+    private func adoptListedOpenRequests(_ gateway: GatewayEndpoint) async {
+        do {
+            let requests = try await gateway.listOpenRequests()
+            watchListedOpenRequests(requests, gateway: gateway)
+        } catch {
+            log("Open requests on the Mac could not be listed; remembered jobs are still checked")
+        }
+    }
+
+    private func watchListedOpenRequests(_ requests: [ListedOpenRequest], gateway: GatewayEndpoint) {
+        for request in requests {
+            OpenJobStore.add(request.id)
+            if !runningOpenJobIDs.contains(request.id) { runningOpenJobIDs.append(request.id) }
+            if openWatches[request.id] == nil {
+                watchRememberedOpenJob(gateway: gateway, id: request.id)
+            }
+        }
+    }
+
+    private func dispatchList(callID: String) {
+        guard handledToolCalls.insert(callID).inserted else { return }
+        let generationAtCall = generation
+        let gateway = activeGateway
+        Task { [weak self] in
+            guard let self else { return }
+            let outcome = await self.performList(gateway: gateway)
+            guard self.generation == generationAtCall else { return }
+            if let gateway, case .listed(let requests) = outcome.kind {
+                self.watchListedOpenRequests(requests, gateway: gateway)
+            }
+            self.jobLine = outcome.line
+            self.log(outcome.logLine)
+            guard self.active, let sender = self.sender else { return }
+            do {
+                try await sender.send([
+                    "toolResponse": [
+                        "functionResponses": [[
+                            "id": callID,
+                            "name": OpenList.functionName,
+                            "response": outcome.response,
+                        ]],
+                    ],
+                ])
+            } catch {
+                self.log("Open request list stayed on screen; it could not be sent back to the voice session")
+            }
+        }
+    }
+
+    private enum ListKind {
+        case listed([ListedOpenRequest])
+        case failed
+    }
+
+    private func performList(gateway: GatewayEndpoint?) async -> (line: String, logLine: String, response: [String: Any], kind: ListKind) {
+        guard let gateway else {
+            let line = "I can't reach your Mac right now."
+            return (line, "Open request list skipped; gateway was not configured", ["status": "unavailable", "error": line], .failed)
+        }
+        do {
+            let requests = try await gateway.listOpenRequests()
+            if requests.isEmpty {
+                return (OpenStop.idleLine, "Open request list was empty", ["status": "completed", "count": 0, "summary": OpenStop.idleLine], .listed(requests))
+            }
+            let summary = requests.map(\.summary).joined(separator: "\n")
+            return (
+                summary,
+                "Open request list count=\(requests.count)",
+                ["status": "completed", "count": requests.count, "summary": summary],
+                .listed(requests)
+            )
+        } catch {
+            let line = "I can't reach your Mac right now."
+            return (line, "Open request list failed", ["status": "failed", "error": line], .failed)
         }
     }
 
@@ -1765,6 +1876,14 @@ final class VoiceSession: ObservableObject {
         }
     }
 
+    private func openOutcomeSuffix(_ job: GatewayJob) -> String {
+        guard let object = job.result as? [String: Any],
+              let outcome = object["outcome"] as? String else { return "" }
+        let trimmed = outcome.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return "" }
+        return " " + trimmed
+    }
+
     private func previewPath(_ job: GatewayJob) -> String? {
         guard let object = job.result as? [String: Any],
               let preview = object["previewPath"] as? String,
@@ -1776,9 +1895,9 @@ final class VoiceSession: ObservableObject {
         switch job.status {
         case "completed":
             if let preview = previewPath(job) {
-                return "The file is on this Mac at \(preview). Ran \(job.executionCount) time."
+                return "The file is on this Mac at \(preview). Ran \(job.executionCount) time." + openOutcomeSuffix(job)
             }
-            return "The request finished without a local file."
+            return "The request finished without a local file." + openOutcomeSuffix(job)
         case "failed":
             if let error = job.error, !error.isEmpty {
                 return "The request failed on the Mac: \(error)"

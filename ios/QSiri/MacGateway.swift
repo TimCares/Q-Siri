@@ -37,6 +37,26 @@ enum CreateCalendarEvent {
     }
 }
 
+enum OpenList {
+    static let functionName = "list_open_requests"
+}
+
+struct ListedOpenRequest {
+    let id: String
+    let summary: String
+
+    static func parse(envelope: Any) -> [ListedOpenRequest]? {
+        guard let root = envelope as? [String: Any],
+              let rows = root["requests"] as? [[String: Any]] else { return nil }
+        return rows.compactMap { row in
+            guard let id = row["id"] as? String,
+                  let summary = row["summary"] as? String,
+                  !id.isEmpty, !summary.isEmpty else { return nil }
+            return ListedOpenRequest(id: id, summary: summary)
+        }
+    }
+}
+
 enum OpenStop {
     static let functionName = "stop_request"
     static let stoppedLine = "The request was stopped."
@@ -329,6 +349,15 @@ final class GatewayEndpoint {
             job = try await submitCreate(requestKey: requestKey, title: title, start: start, end: end)
         }
         return try await poll(job)
+    }
+
+    /// Every open request still queued, running, or stopping. This does not submit words.
+    func listOpenRequests() async throws -> [ListedOpenRequest] {
+        let (status, payload) = try await send(method: "GET", path: "/v1/open-requests", body: nil)
+        guard status == 200, let requests = ListedOpenRequest.parse(envelope: payload) else {
+            throw failure(status: status, payload: payload, mint: false)
+        }
+        return requests
     }
 
     /// Reads one job by the id the phone already has. This does not submit words.
