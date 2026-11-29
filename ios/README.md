@@ -1,6 +1,6 @@
 # Q-Siri native voice prototype
 
-All app code lives in this subdirectory. Native SwiftUI, iOS 17+, no package dependencies. This is a reviewable implementation candidate. Voice on hardware was proved in the earlier iPhone session. This build calls the Mac during a live conversation. `mac_ping` submits `test.ping`. `current_weather` submits `weather.current` with the place the user named and speaks only the Mac's result. `send_imessage` submits one confirmed `messages.send` after the voice repeats the recipient and the exact text and hears yes. `create_calendar_event` submits one confirmed `calendar.create` after the voice repeats the title, start, and end and hears yes. `open_request` submits `open.request` with the user's words and says a local file path only when the Mac result includes one. `stop_request` cancels the running open request once. A slow gateway call is polled off the microphone loop. The same Gemini function-call id keeps the same gateway request key.
+All app code lives in this subdirectory. Native SwiftUI, iOS 17+, no package dependencies. This is a reviewable implementation candidate. Voice on hardware was proved in the earlier iPhone session. This build calls the Mac during a live conversation. `mac_ping` submits `test.ping`. `current_weather` submits `weather.current` with the place the user named and speaks only the Mac's result. `send_imessage` submits one confirmed `messages.send` after a short confirmation and a spoken yes. The voice writes the message. The Mac sends it only when one contact matches that name. `create_calendar_event` submits one confirmed `calendar.create` after the voice repeats the title, start, and end and hears yes. `open_request` submits `open.request` with the user's words and says a local file path only when the Mac result includes one. `stop_request` cancels the running open request once. A slow gateway call is polled off the microphone loop. The same Gemini function-call id keeps the same gateway request key.
 
 ## Spoken ping
 
@@ -33,14 +33,14 @@ Use the same Mac session as the spoken ping. The gateway install notes say how C
 
 ## One confirmed iMessage
 
-Use the same Mac session as the spoken ping. Leave `QSIRI_IMESSAGE_CONTACT` unset until Tim names the one test contact. The gateway install notes say how to set it later.
+Use the same Mac session as the spoken ping. There is no test-contact variable to set. The gateway install notes say how the Contacts and Messages prompts work.
 
 1. Start the voice session as in the spoken ping.
-2. Say who should receive it, as a phone number or email, and say the exact text.
-3. Wait until the voice repeats both. Say yes only if both are right.
-4. The line under the status is the Mac result. An accepted send says Messages accepted the request and does not say the other person received it. While the contact is unnamed, the line says the Mac will not send.
+2. Name the person and what the message is for. Do not dictate the wording.
+3. Wait until the voice confirms that in one short sentence. Say yes.
+4. The line under the status is the Mac result. An accepted send says Messages accepted the request and does not say the other person received it. The voice does not read the draft word for word. If nobody matches, or several people match, the line says so and nothing is sent.
 
-The same yes does not send twice. A different message needs its own repeat and yes. This does not read the inbox.
+The same yes does not send twice. A different message needs its own confirmation and yes. This does not read the inbox. A send from the phone waits until Tim tries it. The local check is `node --test mac-gateway/test-messages-send.mjs`.
 
 ## One open-ended request
 

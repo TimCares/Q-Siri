@@ -35,7 +35,7 @@ That closes the phone reachability check. The walkthrough in the README stops at
 
 ## Messages send
 
-The local proof still leaves `QSIRI_IMESSAGE_CONTACT` unset. `messages.send` then returns 400, creates no job, and does not call Messages. A named contact and a real send are outside this proof. Restart still does not replay a job, so the same request cannot send twice after a crash.
+This section is the CAR-6 record. At that time `QSIRI_IMESSAGE_CONTACT` was unset, so `messages.send` returned 400, created no job, and did not call Messages. The current send rule is CAR-38 below. Restart still does not replay a job, so the same request cannot send twice after a crash.
 
 ## Next step
 
@@ -82,3 +82,20 @@ Set `QSIRI_HINDSIGHT_URL` to the Hindsight base URL, for example `http://localho
 
 ### Install
 Stop the gateway and start it again with the same command. No new environment variable. The state directory stays `mac-gateway/.state` unless `QSIRI_GATEWAY_STATE_DIR` was already set. The presentation site is unchanged.
+
+## CAR-38 findings
+
+### Verdict
+**Go** for drafting one iMessage to a named contact after a spoken yes, and for refusing the send when that yes is missing, nobody matches, or several people match.
+
+**No-go** for a real Messages send from this check. Contacts was not queried, Messages was not called, and nobody was texted. A send from Tim's phone waits until he tries it.
+
+### What passed
+- `node --test mac-gateway/test-messages-send.mjs` uses a fixture address book. A confirmed request for one Luca hands the draft text and that contact's handle to the test sender. The sender is not Messages. The same request key does not hand the draft off again.
+- The same draft with `confirmed: false` throws before lookup and before the sender. A later unconfirmed message is refused the same way. No job row is created.
+- "Luca" matches two fixture people, and "Bob" matches none. Both refuse before a job row, and the sender is not called.
+- The Contacts lookup script compiles with `osacompile`. The check feeds it fixture lines. It does not run the script against the address book.
+- `node mac-gateway/prove.mjs` refuses an unconfirmed draft with 400 and creates no job.
+
+### Install
+Rebuild Q-Siri and restart the gateway with the same command as the spoken ping. Do not set `QSIRI_IMESSAGE_CONTACT`. The ready line shows `"imessageAddressBook":true`. The first real send can ask for permission to control Contacts and Messages. Allow those prompts for the app that launched the gateway. Do not grant Full Disk Access.

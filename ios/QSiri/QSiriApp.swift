@@ -35,7 +35,7 @@ struct DebugFormView: View {
                     SecureField("Fallback session token", text: $session.token)
                         .textInputAutocapitalization(.never).autocorrectionDisabled()
                         .disabled(session.active)
-                    Text("Enter the Mac gateway URL and bearer, leave the fallback token empty, and tap Start. Say “Ping the Mac.” To send one iMessage, say the phone number or email and the exact text, wait for them to be repeated, and say yes. Until the Mac has a named test contact, that send is refused.")
+                    Text("Enter the Mac gateway URL and bearer, leave the fallback token empty, and tap Start. Say “Ping the Mac.” To send an iMessage, name the person and what the message is for, wait for a short confirmation, and say yes. The voice writes the message. If nobody matches, or more than one person matches, nothing is sent.")
                         .font(.caption)
                     Button(session.active ? "Stop" : "Start") {
                         if session.active { session.stop("Stopped by user") }

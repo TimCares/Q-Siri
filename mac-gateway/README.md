@@ -2,7 +2,7 @@
 
 Minimal authenticated command gateway for Q-Siri. The phone submits a test command, reads durable job status and events, and cancels work. A long fixture does not block the next request. Repeating the same request key observes the original job and does not run it again.
 
-This directory is the phone's command path to the Mac. It can send one confirmed iMessage when a test contact is named. Until `QSIRI_IMESSAGE_CONTACT` is set to that phone number or email, `messages.send` is refused and Messages is not called. Other `messages.*` commands are still rejected, and no job row is created for a refusal. It can also ask Calendar to create one event after the title, start, and end have been confirmed. Tailscale is unchanged.
+This directory is the phone's command path to the Mac. It can send one confirmed iMessage to a contact Tim names. The voice writes the draft after he says yes. If nobody matches, or several people match, nothing is sent and Messages is not called. Other `messages.*` commands are still rejected, and no job row is created for a refusal. It can also ask Calendar to create one event after the title, start, and end have been confirmed. Tailscale is unchanged.
 
 Job rules follow the [CAR-4](https://github.com/TimCares/Q-Siri/tree/car-4/runtime-experiment/experiments/omp-runtime) durable controller: write the intent before work starts, keep a cancelling job until the worker settles, and do not replay leftover work after the process dies. Nothing here imports `experiments/omp-runtime/`.
 
@@ -106,26 +106,23 @@ node --test mac-gateway/test-calendar-create.mjs
 
 ## One confirmed iMessage
 
-The voice session asks for one recipient and the exact text, repeats both, and waits for a spoken yes. Only then does the phone submit `messages.send` with `confirmed: true`. The Mac calls Messages' own `send` command for that text, to that recipient, on the iMessage account. A return from `send` means Messages accepted the request. The voice says that. It does not say the other person received it.
+The voice does not ask Tim to dictate the text. He names a person and what the message is for, for example asking Luca how he is today. The voice says that back in one short sentence and waits. After he says yes, the voice writes a natural message and the phone submits `messages.send` with that draft, the name he said, and `confirmed: true`. The Mac looks that name up in Contacts. One match is sent through Messages' own `send` command on the iMessage account. A return from `send` means Messages accepted the request. The voice says that. It does not say the other person received it, and it does not read the draft word for word.
 
-Do not set a contact until Tim names the one test contact. Leave the variable unset for every install until then. The gateway then refuses every send, including a request that already carries a recipient and text. The ready line shows `"imessageContactNamed":false`. Nothing is passed to Messages.
+Do not set `QSIRI_IMESSAGE_CONTACT`. The gateway does not read it. A send with `confirmed` other than true is refused, creates no job, and does not look up Contacts or call Messages.
 
-When Tim names the contact, put that phone number or email in the same terminal before starting the gateway. Use an E.164 number such as `+15551234567`, or an email. A display name is not enough, and this path does not look through Contacts or chats.
+Start the gateway the same way as the spoken ping. The ready line shows `"imessageAddressBook":true`.
+
+On the iPhone, rebuild Q-Siri and start a session the same way as the spoken ping. Say who should hear it and what it is about. The voice confirms that in a few words. Say yes. The line under the status is the gateway result. An accepted send reads `Messages accepted the request. That does not mean the other person received it.` If nobody matches, the line says so and nothing is sent. If several people match, the line names them and nothing is sent. Say which person, and the voice sends that one draft. A later message needs its own confirmation and its own yes.
+
+The same spoken yes uses one gateway key and cannot send twice.
+
+The first real send can raise Automation prompts for the app that launched the gateway, first for Contacts and then for Messages. Allow those prompts. Started from Cursor, the prompt asks to let Cursor control Contacts and Messages. A start from Terminal asks for Terminal instead. Do not grant Full Disk Access. Do not open the Messages window to check delivery.
+
+Check the draft and the refusal without a yes. This uses a fixture address book. It does not call Contacts or Messages, and it does not send a message to anyone:
 
 ```sh
-read -rs QSIRI_IMESSAGE_CONTACT
-echo
-export QSIRI_IMESSAGE_CONTACT
-node mac-gateway/src/cli.mjs
+node --test mac-gateway/test-messages-send.mjs
 ```
-
-`read -rs` keeps the contact off the screen. Restart the gateway after changing it. The ready line then shows `"imessageContactNamed":true` and does not print the contact.
-
-On the iPhone, rebuild Q-Siri and start a session the same way as the spoken ping. Say the recipient and the exact text. The voice repeats both. Say yes. The line under the status is the gateway result. An accepted send reads `Messages accepted the request. That does not mean the other person received it.` If the contact is still unnamed, it reads `The Mac will not send until the test contact is named.`
-
-The same spoken request uses one gateway key and cannot send twice. A different message needs its own recipient, text, repeat, and yes. If the recipient is not the named contact, the Mac refuses and does not call Messages.
-
-The first real send raises an Automation prompt for the app that launched the gateway, asking to control Messages. Started from Cursor, the prompt asks to let Cursor control Messages. Allow it once. The send fails until that prompt is allowed, and a later send can then complete. The prompt names the launching app, so a start from Terminal asks for Terminal instead. Do not grant Full Disk Access. Do not open the Messages window to check delivery. If Messages does not return, look at the test contact's device before asking again.
 
 Leave the existing `tailscale serve` publication as it is. This does not add a Shortcut, a window click, or a second tunnel.
 
@@ -213,7 +210,7 @@ Commands:
 - `test.sleep` with `{ "ms": 50-10000, "steps": 1-20 }` reports progress and can be cancelled.
 - `test.fail` records a fixture failure.
 - `weather.current` with `{ "location" }` returns `{ location, temperatureC, temperatureF, condition, windKmph, humidity }` from `wttr.in`. An empty location is `400` and creates no job. A downstream failure fails the job.
-- `messages.send` with `{ "recipient", "text", "confirmed": true }` sends that one text on iMessage when `recipient` is the named test contact. The result `{ "accepted": true, "service": "iMessage", "receivedByOtherPerson": false }` means Messages accepted the request. While the contact is unnamed, the recipient differs, or `confirmed` is not true, the response is `400` and no job is created.
+- `messages.send` with `{ "recipient", "text", "confirmed": true }` looks `recipient` up in Contacts and sends `text` on iMessage when one contact matches. `text` is the draft the voice wrote. The result `{ "accepted": true, "service": "iMessage", "receivedByOtherPerson": false }` means Messages accepted the request. While `confirmed` is not true, nobody matches, or several people match, the response is `400` and no job is created.
 - `calendar.create` with `{ "title", "start", "end", "confirmed": true }` asks Calendar to make one event. `start` and `end` are ISO-8601 datetimes. A missing offset uses this Mac's local time. The result `{ "created": true, "calendar", "eventId", "title", "start", "end" }` means Calendar made that event. `{ "alreadyPresent": true }` means that request key was already on the calendar, so Calendar was not asked to make another. While `confirmed` is not true, the response is `400` and no job is created. The same request key returns that job and does not make a second event.
 - `open.request` with `{ "text" }` hands those words to pinned oh-my-pi 19.2.1 through Bun 1.4.5. Set `QSIRI_OMP_ROOT` to the existing install. The worker does not install or upgrade it. Files stay under `jobs/<job-id>/`. While the worker runs, `progress` is a short status line, plus a step or percent only when the worker sends one. The job stays `running` until the worker process finishes. The phone keeps that job id. If the connection drops, the next check is `GET /v1/jobs/:id` and does not submit the words again. If this process restarts while that job is `running` or `cancelling`, the same read is `interrupted`, `executionCount` is unchanged, the worker is not started again, and the job folder stays. No file is added. A job that was `queued` can run after that restart. A new voice session reads that same id while it is still running. A new spoken request with different words starts its own job while that one is still running. The first job keeps running. A finished job is left finished, and a later new request can start. `POST /v1/open-requests/:id/cancel` aborts that worker. The status becomes `cancelled`, the folder stays, and a write outside it stays refused. The same id stops once. A second cancel does not start the worker again. Cancelling a finished open request leaves its result. `previewPath` is included only when a file exists in that folder. A page is allowed there and is not required. The folder is not published.
 - Anything else, including other `messages.*` commands, is a `400` and creates no job.
@@ -230,7 +227,7 @@ State is `mac-gateway/.state/jobs.sqlite` (WAL, synchronous FULL) unless `QSIRI_
 
 ## Limits
 
-- One confirmed iMessage, and only to the named test contact, through Messages' `send` command. No inbox read, no Full Disk Access, and no Messages window. An unnamed contact refuses before that command runs.
+- One confirmed iMessage to one matching contact, through Messages' `send` command. The name is looked up in Contacts. Nobody matching, or more than one match, refuses before that command runs. No inbox read, no Full Disk Access, and no Messages window. A missing spoken yes refuses before Contacts or Messages is called.
 - One confirmed calendar event, through Calendar's own create. No calendar read command, no Shortcut, and no Full Disk Access. The first create can raise a permission prompt that names the app which launched the gateway. Allow that prompt. Do not grant any other access to get past it.
 - One Mac process owns the state directory.
 - Workers are cooperative. A future action has to honor cancel and must not block the Node event loop.
