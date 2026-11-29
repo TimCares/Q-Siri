@@ -57,11 +57,13 @@ try {
 
 const messages = createMessagesSender({ contact: process.env.QSIRI_IMESSAGE_CONTACT ?? '' });
 const repoRoot = path.resolve(gatewayRoot, '..');
+const hindsightUrl = process.env.QSIRI_HINDSIGHT_URL ?? null;
 const runtime = createRuntime(ledger, {
   messages,
   requests: createOpenRequest({ repoRoot, ompRoot: process.env.QSIRI_OMP_ROOT ?? '' }),
+  hindsightUrl,
 });
-const liveMinter = createLiveMinter({ apiKey: process.env.QSIRI_GEMINI_API_KEY ?? '' });
+const liveMinter = createLiveMinter({ apiKey: process.env.QSIRI_GEMINI_API_KEY ?? '', hindsightUrl });
 const server = startServer({
   host,
   port,
