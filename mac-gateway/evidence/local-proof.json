@@ -1,6 +1,6 @@
 {
   "status": "passed",
-  "finishedAt": "2026-11-28T17:26:06.759Z",
+  "finishedAt": "2026-11-28T20:51:14.198Z",
   "node": "v26.13.1",
   "platform": "darwin",
   "arch": "arm64",
@@ -11,6 +11,7 @@
     "bindAndStateGuards": true,
     "authRejected": true,
     "messagesCommandRejected": true,
+    "calendarCreateRequiresConfirmation": true,
     "submitDurableStatus": {
       "status": "completed",
       "executionCount": 1,
@@ -19,7 +20,7 @@
       }
     },
     "concurrentWhileLongJob": {
-      "healthMaxMs": 2.242,
+      "healthMaxMs": 1.966,
       "quickCompletedWhileLongRunning": true,
       "longExecutionCount": 1,
       "reconnectReplays": 5

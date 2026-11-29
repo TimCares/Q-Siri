@@ -138,6 +138,11 @@ export function parseCommand(command, rawArgs, context = {}) {
     if (!requests) throw httpError(400, 'Open requests are not enabled');
     parsedArgs = requests.prepare(rawArgs ?? {});
     originalRun = (prepared, signal, progress, meta) => requests.run(prepared, signal, progress, meta);
+  } else if (command === 'calendar.create') {
+    const calendar = context.calendar;
+    if (!calendar) throw httpError(400, 'Calendar is not enabled');
+    parsedArgs = calendar.prepare(rawArgs ?? {});
+    originalRun = (prepared, signal, _progress, meta) => calendar.create(prepared, signal, meta);
   } else {
     const spec = COMMANDS[command];
     if (!spec) throw httpError(400, 'Unknown command');

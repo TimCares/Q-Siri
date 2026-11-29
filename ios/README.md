@@ -1,6 +1,6 @@
 # Q-Siri native voice prototype
 
-All app code lives in this subdirectory. Native SwiftUI, iOS 17+, no package dependencies. This is a reviewable implementation candidate. Voice on hardware was proved in the earlier iPhone session. This build calls the Mac during a live conversation. `mac_ping` submits `test.ping`. `current_weather` submits `weather.current` with the place the user named and speaks only the Mac's result. `send_imessage` submits one confirmed `messages.send` after the voice repeats the recipient and the exact text and hears yes. `open_request` submits `open.request` with the user's words and says a local file path only when the Mac result includes one. `stop_request` cancels the running open request once. A slow gateway call is polled off the microphone loop. The same Gemini function-call id keeps the same gateway request key.
+All app code lives in this subdirectory. Native SwiftUI, iOS 17+, no package dependencies. This is a reviewable implementation candidate. Voice on hardware was proved in the earlier iPhone session. This build calls the Mac during a live conversation. `mac_ping` submits `test.ping`. `current_weather` submits `weather.current` with the place the user named and speaks only the Mac's result. `send_imessage` submits one confirmed `messages.send` after the voice repeats the recipient and the exact text and hears yes. `create_calendar_event` submits one confirmed `calendar.create` after the voice repeats the title, start, and end and hears yes. `open_request` submits `open.request` with the user's words and says a local file path only when the Mac result includes one. `stop_request` cancels the running open request once. A slow gateway call is polled off the microphone loop. The same Gemini function-call id keeps the same gateway request key.
 
 ## Spoken ping
 
@@ -21,6 +21,15 @@ Use the same Mac session as the spoken ping. The Mac needs outbound access to `w
 2. The line under the status is the Mac result, for example `Berlin: 10°C, Patchy rain nearby, wind 13 km/h, humidity 95%.` The spoken reply should match that line. If the lookup fails or the Mac is unreachable, the line says so and the voice should not describe any weather.
 
 This is current conditions only, not a forecast. A spoken weather request on a phone has not been run for this handoff yet.
+
+## One confirmed calendar event
+
+Use the same Mac session as the spoken ping. The gateway install notes say how Calendar's permission prompt works.
+
+1. Start the voice session as in the spoken ping.
+2. Say the title, the start, and the end.
+3. Wait until the voice repeats all three. Say yes only if they are right.
+4. The line under the status is the Mac result. A created event names the title and the times Calendar recorded. The same yes does not create a second event.
 
 ## One confirmed iMessage
 
