@@ -181,7 +181,10 @@ extension ScreenModel {
         "speaking": ScreenModel(status: "Listening.", active: true, jobLine: "", speaking: true),
         "job-running": ScreenModel(status: "Listening — Working on that.", active: true,
                                    jobLine: "Still running: Writing the landing page, step 2 of 4, 40 percent.", speaking: false,
-                                   openRunning: 2),
+                                   openRunning: 1),
+        "job-running-two": ScreenModel(status: "Listening.", active: true,
+                                       jobLine: "Still running: Writing the landing page, step 2 of 4, 40 percent.", speaking: false,
+                                       openRunning: 2),
         "two-jobs": ScreenModel(status: "Listening.", active: true,
                                 jobLine: "The file is on this Mac at ~/Sites/q-siri/index.html. Ran 1 time.", speaking: false,
                                 openRunning: 1),
@@ -244,7 +247,7 @@ struct InstrumentScreen: View {
 
             VStack(alignment: .leading, spacing: 16) {
                 StateBlock(model: model)
-                if let job = model.job { JobCard(job: job) }
+                if let job = model.job { JobCard(job: job, otherRunning: model.otherRunning) }
                 PrimaryControl(active: model.isActive, action: toggle)
             }
         }
@@ -604,14 +607,23 @@ struct StateBlock: View {
 
 struct JobCard: View {
     let job: ScreenModel.Job
+    /// Other open requests still running; each is a small satellite on the orbit.
+    let otherRunning: Int
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack {
+            HStack(spacing: 10) {
                 Text("job")
                     .font(.system(size: 12, weight: .bold))
                     .kerning(2)
                     .foregroundColor(Theme.brutalistBlack)
+                if otherRunning > 0 {
+                    Text("+\(otherRunning) more running")
+                        .font(.system(size: 12, design: .monospaced))
+                        .foregroundColor(Theme.brutalistBlack.opacity(0.6))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                }
                 Spacer()
                 tag
             }

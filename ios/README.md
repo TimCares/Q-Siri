@@ -104,7 +104,7 @@ The current agent sandbox prevents Xcode loading CoreSimulator and prevents dire
 
 ## Screen states in the Simulator
 
-A Debug build can show one screen state without a gateway, for layout checks and screenshots. Launch with `-layoutDemo` and one of `idle`, `connecting`, `listening`, `speaking`, `job-running` (two requests running), `two-jobs` (one done, one running), `job-failed`, `stopped`, `stopped-error`:
+A Debug build can show one screen state without a gateway, for layout checks and screenshots. Launch with `-layoutDemo` and one of `idle`, `connecting`, `listening`, `speaking`, `job-running`, `job-running-two` (two requests running), `two-jobs` (one done, one running), `job-failed`, `stopped`, `stopped-error`:
 
 ```bash
 xcrun simctl launch booted labs.cares.QSiriPrototype -layoutDemo job-failed
