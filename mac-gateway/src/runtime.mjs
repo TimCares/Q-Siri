@@ -192,18 +192,21 @@ export function createRuntime(ledger, options = {}) {
     return publicJob(db.prepare('SELECT * FROM jobs WHERE request_key = ?').get(key));
   }
 
-  function cancel(id) {
+  function settleCancel(id, requiredCommand) {
     if (typeof id !== 'string' || !UUID.test(id)) throw httpError(400, 'Invalid job id');
-    const outcome = transaction(() => {
+    return transaction(() => {
       const row = rowById(id);
       if (!row) return { found: false, abort: false };
+      if (requiredCommand && row.command !== requiredCommand) {
+        return { found: true, refused: true, abort: false, cancelled: false };
+      }
       if (row.status === 'queued') {
         const now = Date.now();
         db.prepare(
           "UPDATE jobs SET status = 'cancelled', updated_at = ? WHERE id = ? AND status = 'queued'",
         ).run(now, id);
         insertEvent(id, 'cancelled', null, now);
-        return { found: true, abort: false, cancelled: true };
+        return { found: true, refused: false, abort: false, cancelled: true };
       }
       if (row.status === 'running') {
         const now = Date.now();
@@ -211,13 +214,32 @@ export function createRuntime(ledger, options = {}) {
           "UPDATE jobs SET status = 'cancelling', updated_at = ? WHERE id = ? AND status = 'running'",
         ).run(now, id);
         insertEvent(id, 'cancelling', null, now);
-        return { found: true, abort: true, cancelled: true };
+        return { found: true, refused: false, abort: true, cancelled: true };
       }
-      return { found: true, abort: false, cancelled: false };
+      return { found: true, refused: false, abort: false, cancelled: false };
     });
+  }
+
+  function applyCancel(outcome, id) {
     if (!outcome.found) return null;
     if (outcome.abort) controllers.get(id)?.abort();
     return { cancelled: outcome.cancelled, job: publicJob(rowById(id)) };
+  }
+
+  function cancel(id) {
+    return applyCancel(settleCancel(id, null), id);
+  }
+
+  /**
+   * Stop one open request. Weather, a message, and a calendar event are refused
+   * before any row changes. A second call does not start the worker again.
+   * A finished job keeps its result. An unknown id creates nothing.
+   */
+  function cancelOpenRequest(id) {
+    const outcome = settleCancel(id, 'open.request');
+    if (!outcome.found) return null;
+    if (outcome.refused) throw httpError(409, 'That job is not an open request');
+    return applyCancel(outcome, id);
   }
 
   function events(after, jobId) {
@@ -256,5 +278,5 @@ export function createRuntime(ledger, options = {}) {
     frozen = true;
   }
 
-  return { submit, getJob, getJobByKey, cancel, events, health, freeze };
+  return { submit, getJob, getJobByKey, cancel, cancelOpenRequest, events, health, freeze };
 }

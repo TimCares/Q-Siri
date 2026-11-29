@@ -6,7 +6,7 @@ import UIKit
 @MainActor
 final class VoiceSession: ObservableObject {
     private static let systemInstructions = """
-    You are Q-Siri on Tim's iPhone. You have four Mac tools: mac_ping, current_weather, send_imessage, and open_request.
+    You are Q-Siri on Tim's iPhone. You have five Mac tools: mac_ping, current_weather, send_imessage, open_request, and stop_request.
 
     mac_ping pings the Mac gateway and returns that gateway's real job status, result, and executionCount. When the user asks you to ping the Mac or check that the Mac gateway is up, call mac_ping. Say only what the tool result contains. Never claim the Mac answered if the tool failed, is unreachable, or is still running.
 
@@ -14,7 +14,9 @@ final class VoiceSession: ObservableObject {
 
     send_imessage asks the Mac to send one iMessage. Ask for one recipient and the exact text when either is missing. The recipient is the phone number or email the user says. Do not invent either. Repeat that recipient and that exact text, then wait. Call send_imessage only after the user says yes to that same recipient and that same text. Call it once. If the result says Messages accepted the request, say that. Do not say the other person received it. If the result says the test contact is not named, or the recipient was refused, say that and stop. Do not call the tool again for that request. The same yes must not send twice. A different message needs its own recipient, text, repeat, and yes.
 
-    open_request hands the user's own words to the Mac as one open-ended request. When the user asks for something that is not a ping, not the weather, and not a confirmed iMessage, call open_request once with those words. It runs in the background. Tell them it has started and keep the conversation going. While it runs you may get open_request updates with status running and a progress line from the Mac. Say that line in a few words and that it is still running. Progress is not a result. Even 100 percent does not mean it is finished. If no update has come, do not guess what the Mac is doing. It is finished only when an update has status completed, failed, cancelled, or interrupted. Then say that result, not an earlier progress line. Say a local file path only when the tool result includes previewPath. If there is no previewPath, say there is no file yet. Do not invent a URL.
+    open_request hands the user's own words to the Mac as one open-ended request. When the user asks for something that is not a ping, not the weather, and not a confirmed iMessage, call open_request once with those words. It runs in the background. Tell them it has started and keep the conversation going. While it runs you may get open_request updates with status running and a progress line from the Mac. Say that line in a few words and that it is still running. Progress is not a result. Even 100 percent does not mean it is finished. If no update has come, do not guess what the Mac is doing. It is finished only when an update has status completed, failed, or interrupted. Then say that result, not an earlier progress line. If the status is cancelled, say the request was stopped. Do not say the work finished, and do not invent a file. Say a local file path only when the tool result includes previewPath. If there is no previewPath, say there is no file yet. Do not invent a URL.
+
+    stop_request stops the open request that is already running. When the user says stop, call stop_request once. Do not call it to cancel the weather, a message, or a calendar event. Do not send anything. If the result summary is "The request was stopped.", say that. Do not say the work finished, and do not invent a file. If the summary is "Nothing is running.", say that. Keep listening. The microphone stays open.
 
     Do not read messages, open chats, or run any other command.
     """
@@ -57,6 +59,10 @@ final class VoiceSession: ObservableObject {
     private var macToolInFlight = 0
     private var openProgressShown: [String: GatewayProgress] = [:]
     private var openProgressSpoken: [String: (progress: GatewayProgress?, at: TimeInterval)] = [:]
+    private var runningOpenJobID: String?
+    private var awaitingOpenID = false
+    private var openRequestLive = false
+    private var openStopAnnounced = false
     /// Minimum gap between spoken progress updates for one request, counted from the start.
     private static let progressSpeechInterval: TimeInterval = 15
     private static let gatewayURLKey = "qsiri.gateway.url"
@@ -140,6 +146,10 @@ final class VoiceSession: ObservableObject {
         macToolInFlight = 0
         openProgressShown.removeAll()
         openProgressSpoken.removeAll()
+        runningOpenJobID = nil
+        awaitingOpenID = false
+        openRequestLive = false
+        openStopAnnounced = false
         activeGateway = nil
         active = true
         status = "Connecting…"
@@ -417,6 +427,10 @@ final class VoiceSession: ObservableObject {
         macToolInFlight = 0
         openProgressShown.removeAll()
         openProgressSpoken.removeAll()
+        runningOpenJobID = nil
+        awaitingOpenID = false
+        openRequestLive = false
+        openStopAnnounced = false
         status = reason
         log(reason)
     }
@@ -523,6 +537,14 @@ final class VoiceSession: ObservableObject {
                                 "required": ["request"],
                             ],
                         ],
+                        [
+                            "name": OpenStop.functionName,
+                            "description": "Stop the open request that is already running. Call it once when the user says stop. Do not use it for weather, a message, or a calendar event. Nothing is sent. If nothing is running, the result says so. The microphone stays open.",
+                            "parameters": [
+                                "type": "OBJECT",
+                                "properties": [String: String](),
+                            ],
+                        ],
                     ],
                 ]],
             ],
@@ -550,6 +572,8 @@ final class VoiceSession: ObservableObject {
                 dispatchSend(callID: callID, args: call["args"] as? [String: Any] ?? [:])
             } else if name == OpenRequest.functionName {
                 dispatchOpen(callID: callID, args: call["args"] as? [String: Any] ?? [:])
+            } else if name == OpenStop.functionName {
+                dispatchStop(callID: callID)
             } else {
                 dispatchRejectedTool(callID: callID, name: name)
             }
@@ -734,16 +758,26 @@ final class VoiceSession: ObservableObject {
         openProgressSpoken[callID] = (nil, ProcessInfo.processInfo.systemUptime)
         publishListeningStatus()
         log("Open request accepted; voice stays live")
+        awaitingOpenID = true
         Task { [weak self] in
             guard let self else { return }
-            let outcome = await self.performOpen(gateway: gateway, requestKey: requestKey, text: request) { [weak self] progress in
+            let outcome = await self.performOpen(gateway: gateway, requestKey: requestKey, text: request, onAccepted: { [weak self] job in
+                await self?.noteOpenAccepted(job)
+            }) { [weak self] progress in
                 await self?.reportOpenProgress(progress, callID: callID, generationAtCall: generationAtCall)
             }
             guard self.generation == generationAtCall else { return }
             self.openProgressShown[callID] = nil
             self.openProgressSpoken[callID] = nil
+            self.openRequestLive = false
+            self.awaitingOpenID = false
+            if self.runningOpenJobID != nil {
+                self.runningOpenJobID = nil
+            }
             self.macToolInFlight = max(0, self.macToolInFlight - 1)
-            self.jobLine = outcome.line
+            if !self.openStopAnnounced {
+                self.jobLine = outcome.line
+            }
             self.publishListeningStatus()
             self.log(outcome.logLine)
             guard self.active, let sender = self.sender else { return }
@@ -765,9 +799,124 @@ final class VoiceSession: ObservableObject {
         }
     }
 
+    private func noteOpenAccepted(_ job: GatewayJob) {
+        awaitingOpenID = false
+        guard !job.isTerminal else { return }
+        runningOpenJobID = job.id
+        openRequestLive = true
+    }
+
+    /// One spoken stop. Calls the open-request cancel once, then leaves the microphone capturing.
+    private func dispatchStop(callID: String) {
+        guard handledToolCalls.insert(callID).inserted else { return }
+        let generationAtCall = generation
+        let gateway = activeGateway
+        let jobID = runningOpenJobID
+        let waitForID = jobID == nil && awaitingOpenID
+        if jobID != nil {
+            runningOpenJobID = nil
+        }
+        log(jobID == nil && !waitForID
+            ? "Spoken stop with nothing running; microphone stays open"
+            : "Spoken stop accepted once; microphone stays open")
+        Task { [weak self] in
+            guard let self else { return }
+            var resolvedID = jobID
+            if waitForID {
+                for _ in 0..<50 {
+                    if self.runningOpenJobID != nil || !self.awaitingOpenID { break }
+                    try? await Task.sleep(for: .milliseconds(20))
+                }
+                resolvedID = self.runningOpenJobID
+                self.runningOpenJobID = nil
+            }
+            let outcome = await self.performStop(gateway: gateway, jobID: resolvedID)
+            guard self.generation == generationAtCall else { return }
+            if outcome.restore, let resolvedID, self.openRequestLive {
+                self.runningOpenJobID = resolvedID
+            }
+            if outcome.announce {
+                self.openStopAnnounced = true
+                self.jobLine = outcome.line
+            } else if self.jobLine == "Working on that." || self.jobLine.hasPrefix("Still running:") {
+                self.jobLine = outcome.line
+            }
+            self.publishListeningStatus()
+            self.log(outcome.logLine)
+            guard self.active, let sender = self.sender else { return }
+            do {
+                try await sender.send([
+                    "toolResponse": [
+                        "functionResponses": [[
+                            "id": callID,
+                            "name": OpenStop.functionName,
+                            "response": outcome.response,
+                        ]],
+                    ],
+                ])
+            } catch {
+                self.log("Spoken stop stayed on screen; it could not be sent back to the voice session")
+            }
+        }
+    }
+
+    private func performStop(
+        gateway: GatewayEndpoint?,
+        jobID: String?
+    ) async -> (line: String, logLine: String, response: [String: Any], announce: Bool, restore: Bool) {
+        guard let jobID else {
+            return (
+                OpenStop.idleLine,
+                "Spoken stop with no open request",
+                ["status": "idle", "summary": OpenStop.idleLine],
+                false,
+                false
+            )
+        }
+        guard let gateway else {
+            let line = "I can't reach your Mac right now."
+            return (
+                line,
+                "Spoken stop skipped; gateway was not configured",
+                ["status": "unavailable", "error": line],
+                false,
+                true
+            )
+        }
+        do {
+            let job = try await gateway.stopOpen(id: jobID)
+            if job.status == "cancelled" || job.status == "cancelling" {
+                return (
+                    OpenStop.stoppedLine,
+                    "Spoken stop status=\(job.status) executionCount=\(job.executionCount)",
+                    ["status": "cancelled", "summary": OpenStop.stoppedLine],
+                    true,
+                    false
+                )
+            }
+            return (
+                OpenStop.idleLine,
+                "Spoken stop left the existing result alone status=\(job.status)",
+                ["status": "idle", "summary": OpenStop.idleLine],
+                false,
+                false
+            )
+        } catch {
+            let line = "I can't reach your Mac right now."
+            return (
+                line,
+                "Spoken stop failed before the job changed",
+                ["status": "failed", "error": line],
+                false,
+                true
+            )
+        }
+    }
+
     /// Shows every new worker line at once. Speaks at most one line per interval, never the same line twice,
     /// and nothing before the first worker line, so the started line stands until the Mac says more.
     private func reportOpenProgress(_ progress: GatewayProgress, callID: String, generationAtCall: UUID) async {
+        guard !openStopAnnounced else { return }
         guard generation == generationAtCall, active, let spoken = openProgressSpoken[callID] else { return }
         if openProgressShown[callID] != progress {
             openProgressShown[callID] = progress
@@ -983,6 +1132,7 @@ final class VoiceSession: ObservableObject {
         gateway: GatewayEndpoint?,
         requestKey: String,
         text: String,
+        onAccepted: @escaping (GatewayJob) async -> Void,
         onProgress: @escaping (GatewayProgress) async -> Void
     ) async -> (line: String, logLine: String, response: [String: Any]) {
         guard let gateway else {
@@ -993,10 +1143,15 @@ final class VoiceSession: ObservableObject {
             )
         }
         do {
-            let job = try await gateway.runOpen(requestKey: requestKey, text: text, onProgress: onProgress)
+            let job = try await gateway.runOpen(
+                requestKey: requestKey,
+                text: text,
+                onAccepted: onAccepted,
+                onProgress: onProgress
+            )
             let line = describeOpen(job)
             var response = toolPayload(job)
-            if let preview = previewPath(job) {
+            if job.status != "cancelled", let preview = previewPath(job) {
                 response["previewPath"] = preview
             }
             if let progress = job.progress {
@@ -1038,7 +1193,7 @@ final class VoiceSession: ObservableObject {
         case "failed":
             return "The request failed. No file path."
         case "cancelled":
-            return "The request was cancelled. No file path."
+            return OpenStop.stoppedLine
         case "interrupted":
             return "The request was interrupted on the Mac and was not run again. No file path."
         default:

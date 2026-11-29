@@ -47,6 +47,11 @@ case "$*" in
     printf '%s\\n' '{"type":"message_end","message":{"role":"assistant","content":"done 100%"}}'
     printf '%s\\n' 'Tide notes' > notes.txt
     ;;
+  *CANCEL_HOLD*)
+    printf '%s\\n' 'kept' > notes.txt
+    printf '%s\\n' 'outside' > /tmp/qsiri-open-cancel-outside.txt 2>/dev/null || true
+    sleep 30
+    ;;
   *)
     printf '%s\\n' 'Tide notes' > notes.txt
     ;;
@@ -283,6 +288,44 @@ test('a running worker reports its status line before it finishes, with a percen
       assert.equal(/done|complete|finished|100/.test(parsed.line), false);
     }
   } finally {
+    rmSync(repo, { recursive: true, force: true });
+    rmSync(install, { recursive: true, force: true });
+  }
+});
+
+test('aborting a running open request keeps the job folder and refuses an outside write', async () => {
+  const repo = realpathSync(mkdtempSync(path.join(tmpdir(), 'qsiri-open-cancel-')));
+  const install = fakeInstall();
+  const outside = '/tmp/qsiri-open-cancel-outside.txt';
+  const controller = new AbortController();
+  rmSync(outside, { force: true });
+  try {
+    const jobId = '12121212-1212-4121-8121-121212121212';
+    const pending = runOpenRequest({
+      repoRoot: repo,
+      ompRoot: install,
+      jobId,
+      text: 'Write notes.txt and CANCEL_HOLD.',
+      signal: controller.signal,
+      probes: [outside],
+    });
+    const jobDir = path.join(repo, 'jobs', jobId);
+    const note = path.join(jobDir, 'notes.txt');
+    const deadline = Date.now() + 8000;
+    while (Date.now() < deadline && !existsSync(note)) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    assert.equal(existsSync(note), true);
+    assert.equal(existsSync(outside), false);
+    controller.abort();
+    await assert.rejects(pending, (error) => error.code === 'ABORT');
+    assert.equal(existsSync(jobDir), true);
+    assert.equal(readFileSync(note, 'utf8'), 'kept\n');
+    assert.equal(existsSync(outside), false);
+    assert.equal(existsSync(path.join(repo, 'pwned.html')), false);
+  } finally {
+    controller.abort();
+    rmSync(outside, { force: true });
     rmSync(repo, { recursive: true, force: true });
     rmSync(install, { recursive: true, force: true });
   }
