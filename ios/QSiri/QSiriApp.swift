@@ -77,9 +77,35 @@ enum Theme {
 struct ScreenModel: Equatable {
     enum Phase { case idle, connecting, listening, speaking, stopped, couldNotStart }
     enum JobState { case running, failed, stopped, finished }
+    /// The Mac tools the voice can reach, in their order on the orbit.
+    enum Tool: CaseIterable {
+        case mac, weather, message, calendar, request
+
+        var symbol: String {
+            switch self {
+            case .mac: return "desktopcomputer"
+            case .weather: return "cloud.sun"
+            case .message: return "message"
+            case .calendar: return "calendar"
+            case .request: return "doc.text"
+            }
+        }
+
+        var label: String {
+            switch self {
+            case .mac: return "mac"
+            case .weather: return "weather"
+            case .message: return "message"
+            case .calendar: return "calendar"
+            case .request: return "request"
+            }
+        }
+    }
     struct Job: Equatable {
         var state: JobState
         var line: String
+        /// Nil while the line does not say which tool is working ("Working on that.").
+        var tool: Tool?
     }
 
     var phase: Phase
@@ -127,7 +153,17 @@ struct ScreenModel: Equatable {
             phase = .stopped
             detail = status == "Stopped by user" ? nil : status
         }
-        job = jobLine.isEmpty ? nil : Job(state: Self.classify(jobLine), line: jobLine)
+        job = jobLine.isEmpty ? nil : Job(state: Self.classify(jobLine), line: jobLine, tool: Self.tool(for: jobLine))
+    }
+
+    private static func tool(for line: String) -> Tool? {
+        let lower = line.lowercased()
+        if lower.hasPrefix("working on that") { return nil }
+        if lower.contains("weather") || lower.contains("°c") { return .weather }
+        if lower.contains("mac ping") || lower.contains("pong") { return .mac }
+        if lower.contains("messages") || lower.contains("imessage") || lower.contains("send") { return .message }
+        if lower.contains("calendar") || lower.contains("event") { return .calendar }
+        return .request
     }
 
     private static func classify(_ line: String) -> JobState {
@@ -135,7 +171,7 @@ struct ScreenModel: Equatable {
             return .running
         }
         let lower = line.lowercased()
-        if ["failed", "interrupted", "rejected", "refused", "unreachable", "couldn't", "could not"].contains(where: lower.contains) {
+        if ["failed", "interrupted", "rejected", "refused", "unreachable", "couldn't", "could not", "did not create"].contains(where: lower.contains) {
             return .failed
         }
         if line == OpenStop.stoppedLine || lower.contains("cancelled") || lower.contains("was stopped") {
@@ -164,7 +200,7 @@ extension ScreenModel {
         "job-failed": ScreenModel(status: "Listening.", active: true,
                                   jobLine: "The request failed. No file path.", speaking: false),
         "stopped": ScreenModel(status: "Stopped by user", active: false,
-                               jobLine: "The file is on this Mac at ~/Sites/q-siri/index.html. Ran 1 time.", speaking: false),
+                               jobLine: "Berlin: 10°C, Patchy rain nearby, wind 13 km/h, humidity 95%.", speaking: false),
         "stopped-error": ScreenModel(status: "Setup timed out. Check Live access and mint a fresh token.", active: false,
                                      jobLine: "", speaking: false),
     ]
@@ -210,7 +246,7 @@ struct InstrumentScreen: View {
         VStack(spacing: 0) {
             header
 
-            OrbitalInstrument(phase: model.phase, time: reduceMotion ? 0 : time, onTap: toggle)
+            OrbitalInstrument(phase: model.phase, job: model.job, time: time, still: reduceMotion, onTap: toggle)
                 .frame(maxWidth: .infinity, minHeight: 120, maxHeight: .infinity)
                 .padding(.vertical, 16)
                 .opacity(entered ? 1 : 0)
@@ -256,11 +292,19 @@ struct InstrumentScreen: View {
     }
 }
 
-/// The orbital geometry, scaled to fit inside whatever square the layout gives it.
+/// The voice at the centre, the Mac tools it can reach on the orbit. Scales to the square it is given.
 struct OrbitalInstrument: View {
     let phase: ScreenModel.Phase
+    let job: ScreenModel.Job?
     let time: TimeInterval
+    /// Reduce Motion: every moving part holds one still frame.
+    let still: Bool
     let onTap: () -> Void
+
+    enum NodeState { case rest, running, failed, done, stopped }
+
+    private static let cycle: TimeInterval = 3.2
+    private static let tools = ScreenModel.Tool.allCases
 
     private var live: Bool { phase == .connecting || phase == .listening || phase == .speaking }
 
@@ -268,55 +312,30 @@ struct OrbitalInstrument: View {
         GeometryReader { geo in
             let side = min(geo.size.width, geo.size.height)
             let center = CGPoint(x: geo.size.width / 2, y: geo.size.height / 2)
-            // The marker dot and outer stroke must stay inside the frame.
-            let outer = side / 2 - 5
-            let arcRadius = outer * 0.72
-            let arcWidth = outer * 0.18
-            let redRadius = outer * 0.86
-            let angle = live ? (time * 12).truncatingRemainder(dividingBy: 360) : 0
-            let radians = angle * .pi / 180
-            let pulse = phase == .speaking ? (sin(time * 6) + 1) / 2 : 0
-            let orb = outer * 0.46
+            let outer = side / 2 - 4
+            let node = max(outer * 0.2, 26)
+            // Labels sit under each node, so the orbit leaves room for them inside the bezel.
+            let showLabels = outer >= 110
+            let orbit = outer * (showLabels ? 0.68 : 0.74)
+            let core = outer * 0.32
 
             ZStack {
-                Path { path in
-                    path.addArc(center: center, radius: arcRadius, startAngle: .degrees(180), endAngle: .degrees(0), clockwise: false)
+                Canvas { context, _ in
+                    drawBezel(&context, center: center, outer: outer)
+                    drawOrbit(&context, center: center, orbit: orbit, node: node, core: core)
+                    drawVoice(&context, center: center, outer: outer, core: core)
                 }
-                .stroke(Theme.brutalistBlack, lineWidth: arcWidth)
 
-                Path { path in
-                    path.addArc(center: center, radius: outer * 0.58, startAngle: .degrees(45), endAngle: .degrees(225), clockwise: true)
+                ForEach(Array(Self.tools.enumerated()), id: \.offset) { index, tool in
+                    ToolNode(tool: tool, state: state(of: tool), size: node, showLabel: showLabels, labelAbove: index == 0)
+                        .position(point(index, center: center, radius: orbit))
                 }
-                .stroke(Theme.voidWhite, lineWidth: outer * 0.046)
-
-                Path { path in
-                    path.addArc(center: center, radius: redRadius, startAngle: .degrees(0), endAngle: .degrees(270), clockwise: false)
-                }
-                .stroke(Theme.schematicRed, style: StrokeStyle(lineWidth: 1, dash: [5, 10],
-                                                                dashPhase: phase == .connecting ? -(time * 20).truncatingRemainder(dividingBy: 15) : 0))
-                .rotationEffect(.degrees(angle))
-
-                Path { path in
-                    path.move(to: center)
-                    path.addLine(to: CGPoint(x: center.x + outer * cos(radians), y: center.y + outer * sin(radians)))
-                }
-                .stroke(Theme.schematicRed, lineWidth: 1)
-
-                Path { path in
-                    path.addArc(center: center, radius: outer, startAngle: .degrees(0), endAngle: .degrees(360), clockwise: false)
-                }
-                .stroke(Theme.brutalistBlack, style: StrokeStyle(lineWidth: 2, dash: [20, 20]))
-
-                Circle()
-                    .fill(Theme.schematicRed)
-                    .frame(width: 8, height: 8)
-                    .position(x: center.x + redRadius * cos(radians), y: center.y + redRadius * sin(radians))
 
                 Circle()
                     .fill(live ? Theme.voidWhite : Theme.brutalistBlack)
-                    .overlay(Circle().stroke(Theme.schematicRed, lineWidth: live ? 4 + 4 * pulse : 1))
-                    .overlay(orbGlyph(size: orb))
-                    .frame(width: orb, height: orb)
+                    .overlay(Circle().stroke(Theme.schematicRed, lineWidth: live ? 4 : 1))
+                    .overlay(coreGlyph(size: core))
+                    .frame(width: core, height: core)
                     .contentShape(Circle())
                     .onTapGesture(perform: onTap)
                     .position(center)
@@ -326,8 +345,127 @@ struct OrbitalInstrument: View {
         .accessibilityHidden(true)
     }
 
+    private func angle(_ index: Int) -> Double {
+        -Double.pi / 2 + Double(index) * 2 * .pi / Double(Self.tools.count)
+    }
+
+    private func point(_ index: Int, center: CGPoint, radius: CGFloat) -> CGPoint {
+        CGPoint(x: center.x + radius * cos(angle(index)), y: center.y + radius * sin(angle(index)))
+    }
+
+    private func state(of tool: ScreenModel.Tool) -> NodeState {
+        guard let job else { return .rest }
+        if let working = job.tool, working != tool { return .rest }
+        switch job.state {
+        case .running: return .running
+        case .failed: return job.tool == nil ? .rest : .failed
+        case .finished: return job.tool == nil ? .rest : .done
+        case .stopped: return job.tool == nil ? .rest : .stopped
+        }
+    }
+
+    /// 0...1 progress of the light along spoke `index`, or nil while it rests between runs.
+    private func travel(_ index: Int) -> Double? {
+        if still { return 0.7 }
+        // Without a known tool, the light ripples out to every spoke a beat apart.
+        let delay = job?.tool == nil ? Double(index) * 0.35 : 0
+        let phase = (time - delay).truncatingRemainder(dividingBy: Self.cycle) / Self.cycle
+        let p = (phase < 0 ? phase + 1 : phase) / 0.65
+        return p <= 1 ? p : nil
+    }
+
+    private func drawBezel(_ context: inout GraphicsContext, center: CGPoint, outer: CGFloat) {
+        let sweep = (time * 180).truncatingRemainder(dividingBy: 360)
+        for i in 0..<72 {
+            let degrees = Double(i) * 5
+            let major = i % 6 == 0
+            let a = (degrees - 90) * .pi / 180
+            let inner = outer * (major ? 0.9 : 0.95)
+            var path = Path()
+            path.move(to: CGPoint(x: center.x + inner * cos(a), y: center.y + inner * sin(a)))
+            path.addLine(to: CGPoint(x: center.x + outer * cos(a), y: center.y + outer * sin(a)))
+            var color = Theme.brutalistBlack.opacity(major ? 0.7 : 0.25)
+            if i == 0 { color = Theme.schematicRed }
+            if phase == .connecting && !still {
+                let behind = (sweep - degrees + 360).truncatingRemainder(dividingBy: 360)
+                if behind < 90 { color = Theme.schematicRed.opacity(1 - behind / 90) }
+            }
+            context.stroke(path, with: .color(color), lineWidth: major ? 1.5 : 1)
+        }
+    }
+
+    private func drawOrbit(_ context: inout GraphicsContext, center: CGPoint, orbit: CGFloat, node: CGFloat, core: CGFloat) {
+        let ring = Path(ellipseIn: CGRect(x: center.x - orbit, y: center.y - orbit, width: orbit * 2, height: orbit * 2))
+        context.stroke(ring, with: .color(Theme.brutalistBlack.opacity(0.35)), style: StrokeStyle(lineWidth: 1, dash: [2, 5]))
+
+        let spokeStart = core / 2 + core * 0.56
+        for (index, tool) in Self.tools.enumerated() {
+            let a = angle(index)
+            let from = CGPoint(x: center.x + spokeStart * cos(a), y: center.y + spokeStart * sin(a))
+            let toRadius = orbit - node / 2 - 3
+            let to = CGPoint(x: center.x + toRadius * cos(a), y: center.y + toRadius * sin(a))
+            var spoke = Path()
+            spoke.move(to: from)
+            spoke.addLine(to: to)
+            let state = state(of: tool)
+            switch state {
+            case .failed:
+                context.stroke(spoke, with: .color(Theme.schematicRed), lineWidth: 1.5)
+            case .done:
+                context.stroke(spoke, with: .color(Theme.brutalistBlack.opacity(0.7)), lineWidth: 1.5)
+            default:
+                context.stroke(spoke, with: .color(Theme.brutalistBlack.opacity(0.18)), lineWidth: 1)
+            }
+            guard state == .running, let p = travel(index) else { continue }
+
+            let head = CGPoint(x: from.x + (to.x - from.x) * p, y: from.y + (to.y - from.y) * p)
+            let tailP = max(0, p - 0.4)
+            let tail = CGPoint(x: from.x + (to.x - from.x) * tailP, y: from.y + (to.y - from.y) * tailP)
+            var comet = Path()
+            comet.move(to: tail)
+            comet.addLine(to: head)
+            context.stroke(comet, with: .linearGradient(Gradient(colors: [Theme.schematicRed.opacity(0), Theme.schematicRed]),
+                                                         startPoint: tail, endPoint: head), lineWidth: 2)
+            context.drawLayer { layer in
+                layer.addFilter(.shadow(color: Theme.schematicRed, radius: 5))
+                layer.fill(Path(ellipseIn: CGRect(x: head.x - 3, y: head.y - 3, width: 6, height: 6)), with: .color(Theme.schematicRed))
+            }
+            // When the light lands, a ring opens round the node.
+            if p > 0.85 {
+                let n = point(index, center: center, radius: orbit)
+                let grow = (p - 0.85) / 0.15
+                let r = node / 2 + 2 + 8 * grow
+                context.stroke(Path(ellipseIn: CGRect(x: n.x - r, y: n.y - r, width: r * 2, height: r * 2)),
+                               with: .color(Theme.schematicRed.opacity(1 - grow)), lineWidth: 1)
+            }
+        }
+    }
+
+    /// Radial bars round the core: still at rest, a slow wave while listening, red and strong while speaking.
+    private func drawVoice(_ context: inout GraphicsContext, center: CGPoint, outer: CGFloat, core: CGFloat) {
+        let (base, amplitude, color): (Double, Double, Color) = {
+            switch phase {
+            case .listening: return (0.03, 0.05, Theme.brutalistBlack.opacity(0.85))
+            case .speaking: return (0.03, 0.09, Theme.schematicRed)
+            default: return (0.03, 0, Theme.brutalistBlack.opacity(0.3))
+            }
+        }()
+        let t = still ? 0 : time
+        let start = core / 2 + outer * 0.03
+        let count = 64
+        for i in 0..<count {
+            let a = Double(i) / Double(count) * 2 * .pi
+            let wave = (sin(3 * a + 2.4 * t) * 0.5 + 0.5) * (sin(5 * a - 1.3 * t) * 0.5 + 0.5)
+            let length = outer * (base + amplitude * wave)
+            var bar = Path()
+            bar.move(to: CGPoint(x: center.x + start * cos(a), y: center.y + start * sin(a)))
+            bar.addLine(to: CGPoint(x: center.x + (start + length) * cos(a), y: center.y + (start + length) * sin(a)))
+            context.stroke(bar, with: .color(color), style: StrokeStyle(lineWidth: max(1.5, outer * 0.012), lineCap: .round))
+        }
+    }
+
     @ViewBuilder
-    private func orbGlyph(size: CGFloat) -> some View {
+    private func coreGlyph(size: CGFloat) -> some View {
         switch phase {
         case .connecting:
             ProgressView().tint(Theme.brutalistBlack)
@@ -343,6 +481,71 @@ struct OrbitalInstrument: View {
             Image(systemName: "mic.fill")
                 .font(.system(size: size * 0.3, weight: .bold))
                 .foregroundColor(Theme.voidWhite)
+        }
+    }
+}
+
+struct ToolNode: View {
+    let tool: ScreenModel.Tool
+    let state: OrbitalInstrument.NodeState
+    let size: CGFloat
+    let showLabel: Bool
+    /// The top node's spoke runs down from it, so its label goes above.
+    let labelAbove: Bool
+
+    var body: some View {
+        Circle()
+            .fill(fill)
+            .overlay(Circle().stroke(stroke, lineWidth: state == .rest || state == .stopped ? 1 : 1.5))
+            .overlay(
+                Image(systemName: tool.symbol)
+                    .font(.system(size: size * 0.4, weight: .semibold))
+                    .foregroundColor(glyph)
+            )
+            .frame(width: size, height: size)
+            .overlay(alignment: labelAbove ? .bottom : .top) {
+                if showLabel {
+                    Text(tool.label)
+                        .font(.system(size: 10, weight: .bold))
+                        .kerning(1.5)
+                        .foregroundColor(label)
+                        .fixedSize()
+                        .offset(y: labelAbove ? -(size + 4) : size + 4)
+                }
+            }
+    }
+
+    private var fill: Color {
+        switch state {
+        case .failed: return Theme.schematicRed
+        case .done: return Theme.brutalistBlack
+        default: return Theme.voidWhite
+        }
+    }
+
+    private var stroke: Color {
+        switch state {
+        case .rest: return Theme.brutalistBlack.opacity(0.8)
+        case .running, .failed: return Theme.schematicRed
+        case .done: return Theme.brutalistBlack
+        case .stopped: return Theme.brutalistBlack.opacity(0.3)
+        }
+    }
+
+    private var glyph: Color {
+        switch state {
+        case .rest: return Theme.brutalistBlack
+        case .running: return Theme.schematicRed
+        case .failed, .done: return Theme.voidWhite
+        case .stopped: return Theme.brutalistBlack.opacity(0.4)
+        }
+    }
+
+    private var label: Color {
+        switch state {
+        case .running, .failed: return Theme.schematicRed
+        case .stopped: return Theme.brutalistBlack.opacity(0.4)
+        default: return Theme.brutalistBlack.opacity(0.7)
         }
     }
 }
