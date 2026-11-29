@@ -129,7 +129,7 @@ export function createRuntime(ledger, options = {}) {
     controllers.set(row.id, controller);
     Promise.resolve()
       .then(() => {
-        const spec = parseCommand(row.command, JSON.parse(row.args_json), { messages, requests });
+        const spec = parseCommand(row.command, JSON.parse(row.args_json), { messages, requests, hindsightUrl: options.hindsightUrl });
         return spec.run(spec.args, controller.signal, (text) => reportProgress(row.id, text), { jobId: row.id });
       })
       .then((result) => finish(row.id, 'completed', result, null))
@@ -151,7 +151,7 @@ export function createRuntime(ledger, options = {}) {
     if (typeof body.key !== 'string' || !REQUEST_KEY.test(body.key)) {
       throw httpError(400, 'Request key must be 1-128 characters: letters, numbers, dot, underscore, colon, or hyphen');
     }
-    const spec = parseCommand(body.command, body.args, { messages, requests });
+    const spec = parseCommand(body.command, body.args, { messages, requests, hindsightUrl: options.hindsightUrl });
     const argsJson = JSON.stringify(spec.args);
     const outcome = transaction(() => {
       const existing = db.prepare('SELECT * FROM jobs WHERE request_key = ?').get(body.key);

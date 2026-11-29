@@ -40,3 +40,30 @@ The local proof still leaves `QSIRI_IMESSAGE_CONTACT` unset. `messages.send` the
 ## Next step
 
 Nothing further is required for this reachability spike. A Messages command would be a new approval.
+
+## CAR-22 findings
+
+### Verdict
+**Go** for the `weather.current` bounded tool adapter. It provides immediate structured weather data to the Q-Siri system without round-tripping through the agent.
+
+### What passed
+- `weather.current` handles invalid arguments (missing or empty location) safely before enqueuing.
+- `weather.current` correctly queries `wttr.in` for the specified location and transforms the results into a fast, structured JSON object: `{ location, temperatureC, temperatureF, condition, windKmph, humidity }`.
+- Downstream `wttr.in` failures are safely mapped and surfaced as clear job failures.
+- Unit tests verify the adapter locally using a mocked fetch, ensuring CI reliability and avoiding external API reliance during tests.
+
+### Next step
+The Weather tool adapter is fully implemented and tested. It can be invoked via the Mac gateway with `command: "weather.current"`.
+
+## CAR-21 findings
+
+### Verdict
+**Go** for optional Hindsight memory on the Mac gateway. Leave `QSIRI_HINDSIGHT_URL` unset and the gateway behaves as before.
+
+### What it does
+- Before a job runs, the gateway recalls memories for that command and arguments. Failure to reach Hindsight does not fail the job.
+- After the job succeeds or fails, the gateway retains a short record of the command, arguments, and result. That write does not block the worker.
+- When minting a Live token, the gateway asks Hindsight to reflect a short profile and, when one comes back, puts it in `systemInstruction`. A missing service still mints the token.
+
+### Install
+Set `QSIRI_HINDSIGHT_URL` to the Hindsight base URL, for example `http://localhost:8888`. The bank path is `/v1/default/banks/qsiri`.

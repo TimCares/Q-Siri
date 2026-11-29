@@ -86,6 +86,35 @@ const COMMANDS = {
       throw new Error('Deliberate fixture failure');
     },
   },
+  'weather.current': {
+    validate(args) {
+      const body = assertArgs(args, ['location']);
+      if (typeof body.location !== 'string' || body.location.trim().length === 0) {
+        throw httpError(400, 'weather.current location must be a non-empty string');
+      }
+      return { location: body.location.trim() };
+    },
+    async run(args, signal) {
+      const url = new URL(`https://wttr.in/${encodeURIComponent(args.location)}?format=j1`);
+      const response = await fetch(url.href, {
+        headers: { 'Accept': 'application/json' },
+        signal
+      });
+      if (!response.ok) {
+        throw new Error(`Weather service returned ${response.status}`);
+      }
+      const data = await response.json();
+      const current = data.current_condition[0];
+      return {
+        location: args.location,
+        temperatureC: current.temp_C,
+        temperatureF: current.temp_F,
+        condition: current.weatherDesc[0].value,
+        windKmph: current.windspeedKmph,
+        humidity: current.humidity
+      };
+    },
+  },
 };
 
 /** Allowlisted commands only. Other Messages commands are rejected before a job row exists. */
@@ -93,34 +122,73 @@ export function parseCommand(command, rawArgs, context = {}) {
   if (typeof command !== 'string' || command.length === 0 || command.length > 64) {
     throw httpError(400, 'command is required');
   }
+
+  let parsedArgs;
+  let originalRun;
+
   if (command === 'messages.send') {
     const messages = context.messages;
     if (!messages) throw httpError(400, 'The test contact is not named');
-    const args = messages.prepare(rawArgs ?? {});
-    return {
-      command,
-      args,
-      run(prepared, signal) {
-        return messages.send(prepared, signal);
-      },
-    };
-  }
-  if (/^messages(\.|$)/i.test(command)) {
+    parsedArgs = messages.prepare(rawArgs ?? {});
+    originalRun = (prepared, signal) => messages.send(prepared, signal);
+  } else if (/^messages(\.|$)/i.test(command)) {
     throw httpError(400, 'That Messages command is not enabled');
-  }
-  if (command === 'open.request') {
+  } else if (command === 'open.request') {
     const requests = context.requests;
     if (!requests) throw httpError(400, 'Open requests are not enabled');
-    const args = requests.prepare(rawArgs ?? {});
-    return {
-      command,
-      args,
-      run(prepared, signal, progress, meta) {
-        return requests.run(prepared, signal, progress, meta);
-      },
-    };
+    parsedArgs = requests.prepare(rawArgs ?? {});
+    originalRun = (prepared, signal, progress, meta) => requests.run(prepared, signal, progress, meta);
+  } else {
+    const spec = COMMANDS[command];
+    if (!spec) throw httpError(400, 'Unknown command');
+    parsedArgs = spec.validate(rawArgs ?? {});
+    originalRun = spec.run;
   }
-  const spec = COMMANDS[command];
-  if (!spec) throw httpError(400, 'Unknown command');
-  return { command, args: spec.validate(rawArgs ?? {}), run: spec.run };
+
+  return {
+    command,
+    args: parsedArgs,
+    async run(prepared, signal, progress, meta) {
+      if (context.hindsightUrl) {
+        try {
+          const res = await globalThis.fetch(`${context.hindsightUrl}/v1/default/banks/qsiri/memories/recall`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ query: `${command} ${JSON.stringify(prepared)}`, max_tokens: 500 }),
+          });
+          if (res.ok) {
+            const data = await res.json();
+            if (data.results && data.results.length > 0 && meta) {
+              meta.memories = data.results.map((item) => item.content).join('\n');
+            }
+          }
+        } catch {
+          // Recall is best-effort. The command still runs.
+        }
+      }
+
+      let result;
+      let error;
+      try {
+        result = await originalRun(prepared, signal, progress, meta);
+        return result;
+      } catch (caught) {
+        error = caught;
+        throw caught;
+      } finally {
+        if (context.hindsightUrl) {
+          globalThis.fetch(`${context.hindsightUrl}/v1/default/banks/qsiri/memories`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+              items: [{
+                content: `Job ${command} executed with args ${JSON.stringify(prepared)}. ${error ? `Failed: ${error.message}` : `Result: ${JSON.stringify(result ?? null)}`}`,
+              }],
+              async: true,
+            }),
+          }).catch(() => {});
+        }
+      }
+    },
+  };
 }

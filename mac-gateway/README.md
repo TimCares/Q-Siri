@@ -11,6 +11,7 @@ Job rules follow the [CAR-4](https://github.com/TimCares/Q-Siri/tree/car-4/runti
 - macOS with Node.js 22.5 or newer. The recorded proof used Node 26.13.1, which includes `node:sqlite`. No npm install.
 - A token you type into the environment. At least 16 characters. It is the only credential.
 - For the phone path: the Tailscale app on this Mac and on the iPhone, both signed into the same account. GitHub sign-in is fine. The procedure below is the one Tim completed.
+- Optional: set `QSIRI_HINDSIGHT_URL` (for example `http://localhost:8888`) to recall and retain job memory, and to attach a short profile when minting a Live token. If that service is down, commands and token minting continue.
 
 ## Run on the Mac
 
@@ -193,6 +194,7 @@ Commands:
 - `test.ping` with `{}` returns `{ "pong": true }`.
 - `test.sleep` with `{ "ms": 50-10000, "steps": 1-20 }` reports progress and can be cancelled.
 - `test.fail` records a fixture failure.
+- `weather.current` with `{ "location" }` returns `{ location, temperatureC, temperatureF, condition, windKmph, humidity }` from `wttr.in`. An empty location is `400` and creates no job. A downstream failure fails the job.
 - `messages.send` with `{ "recipient", "text", "confirmed": true }` sends that one text on iMessage when `recipient` is the named test contact. The result `{ "accepted": true, "service": "iMessage", "receivedByOtherPerson": false }` means Messages accepted the request. While the contact is unnamed, the recipient differs, or `confirmed` is not true, the response is `400` and no job is created.
 - `open.request` with `{ "text" }` hands those words to pinned oh-my-pi 19.2.1 through Bun 1.4.5. Set `QSIRI_OMP_ROOT` to the existing install. The worker does not install or upgrade it. Files stay under `jobs/<job-id>/`. The job finishes when the worker finishes those words. `previewPath` is included only when a file exists in that folder. A page is allowed there and is not required. The folder is not published.
 - Anything else, including other `messages.*` commands, is a `400` and creates no job.

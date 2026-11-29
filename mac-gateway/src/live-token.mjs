@@ -27,7 +27,7 @@ export function safeTokenFailure(status) {
   return `Token request failed: HTTP ${status}. ${HINTS[status] || 'Google service error; retry later if temporary.'}`;
 }
 
-export function liveTokenBody(model, now = new Date()) {
+export function liveTokenBody(model, now = new Date(), systemInstruction = undefined) {
   if (typeof model !== 'string' || !MODEL.test(model)) throw httpError(400, 'Invalid model name');
   return {
     uses: 1,
@@ -36,9 +36,12 @@ export function liveTokenBody(model, now = new Date()) {
     bidiGenerateContentSetup: {
       model: `models/${model}`,
       generationConfig: { responseModalities: ['AUDIO'] },
+      ...(systemInstruction ? { systemInstruction: { parts: [{ text: systemInstruction }] } } : {}),
     },
     // Lock model and audio modality only, so the phone can add mac_ping at setup.
-    fieldMask: 'model,generationConfig.responseModalities',
+    fieldMask: systemInstruction
+      ? 'model,generationConfig.responseModalities,systemInstruction'
+      : 'model,generationConfig.responseModalities',
   };
 }
 
@@ -46,7 +49,7 @@ export function liveTokenBody(model, now = new Date()) {
  * Mints one single-use Live credential. The long-lived key stays in this process.
  * Each call is a new credential. Command idempotency is a separate ledger path.
  */
-export function createLiveMinter({ apiKey = '', defaultModel = 'gemini-3.8-live', fetchImpl = globalThis.fetch, now = () => new Date() } = {}) {
+export function createLiveMinter({ apiKey = '', defaultModel = 'gemini-3.8-live', fetchImpl = globalThis.fetch, now = () => new Date(), hindsightUrl = null } = {}) {
   const key = typeof apiKey === 'string' ? apiKey.trim() : '';
   return {
     configured: key.length > 0,
@@ -59,7 +62,28 @@ export function createLiveMinter({ apiKey = '', defaultModel = 'gemini-3.8-live'
       const extra = Object.keys(requestBody).filter((name) => name !== 'model');
       if (extra.length > 0) throw httpError(400, 'Unexpected fields');
       const model = requestBody.model ?? defaultModel;
-      const body = liveTokenBody(model, now());
+
+      let systemInstruction;
+      if (hindsightUrl) {
+        try {
+          const res = await fetchImpl(`${hindsightUrl}/v1/default/banks/qsiri/reflect`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ query: 'User profile and preferences', budget: 'low' }),
+            signal: AbortSignal.timeout(3000),
+          });
+          if (res.ok) {
+            const data = await res.json();
+            if (data.content) {
+              systemInstruction = `<mental_models>\n${data.content}\n</mental_models>`;
+            }
+          }
+        } catch {
+          // A missing memory service must not block a Live session.
+        }
+      }
+
+      const body = liveTokenBody(model, now(), systemInstruction);
       let response;
       try {
         response = await fetchImpl(ENDPOINT, {
