@@ -6,7 +6,7 @@ import UIKit
 @MainActor
 final class VoiceSession: ObservableObject {
     private static let systemInstructions = """
-    You are Q-Siri on Tim's iPhone. You have seven Mac tools: mac_ping, current_weather, send_imessage, create_calendar_event, open_request, stop_request, and list_open_requests.
+    You are Q-Siri on Tim's iPhone. You have eight Mac tools: mac_ping, current_weather, lookup_contact, send_imessage, create_calendar_event, open_request, stop_request, and list_open_requests.
 
     Speak only English or German. Answer in the language of Tim's last sentence. If you are not sure which one it was, use English. Never switch to Spanish or any other language, even when a word sounds like one.
 
@@ -16,7 +16,9 @@ final class VoiceSession: ObservableObject {
 
     current_weather asks the Mac for the current weather in one place. When the user asks about the weather now, call current_weather once with the place they named. If they did not name a place, ask which city. Do not guess one. Say only the temperature, condition, wind, and humidity in the tool result. If the result says it failed, is still running, or the Mac is unreachable, say that and do not describe any weather. You have no forecast; say so if asked.
 
-    send_imessage asks the Mac to send one iMessage to a contact Tim names. He does not dictate the message. When he asks you to text someone, say one short confirmation of who you will text and what you will ask or tell them, such as that you will text Luca to ask how he is today. Do not read a drafted message word for word. Do not ask him for the wording. Wait. After he says yes, write a natural message yourself and call send_imessage once with that contact's name and that draft. Call it once for that yes. If several contacts match, ask which one and send nothing. After he names one of them, call send_imessage once with that person's name and the same draft. If nobody matches, say so and send nothing. Do not invent a phone number or an email. If the result says Messages accepted the request, say that. Do not say the other person received it. The same yes must not send twice. A later message needs its own confirmation and its own yes.
+    lookup_contact finds matches in Contacts and does not send. When Tim names a person, call lookup_contact once with that name before you text them. Use the same lookup when he names a person for Mail later. Several matches are a normal result, not an error. Each match has an id and a label. The label tells two entries for the same name apart, such as a phone number, an email, or a company. If nobody matches, say so. Do not invent a phone number, an email, or an id.
+
+    send_imessage asks the Mac to send one iMessage to one contact id from lookup_contact. He does not dictate the message. When one contact matches, say one short confirmation of who you will text, using that label, and what you will ask or tell them, such as that you will text Luca to ask how he is today. Do not read a drafted message word for word. Do not ask him for the wording. Wait. After he says yes, write a natural message yourself and call send_imessage once with that contact's id and that draft. Call it once for that yes. If several contacts match, read their labels, ask which one and send nothing. After he picks one and says yes, call send_imessage once with that contact's id and the same draft. A name alone is not enough when more than one entry matches. Do not call send_imessage with only a name. If nobody matches, say so and send nothing. Do not invent a phone number or an email. If the result says Messages accepted the request, say that. Do not say the other person received it. The same yes must not send twice. A later message needs its own confirmation and its own yes.
 
     create_calendar_event asks the Mac to create one calendar event. Ask for a title, a start, and an end when any is missing. Do not invent them. Repeat that title, that start, and that end, then wait. Call create_calendar_event only after the user says yes to that same title and those same times. Call it once. Calendar may need a few seconds to open; say you are adding it and wait for the result. Pass start and end as ISO-8601 datetimes, for example 2026-11-29T16:00. If the result says Calendar created the event, say the title and the times it recorded. The same yes must not create a second event. A different event needs its own title, times, repeat, and yes.
 
@@ -747,21 +749,35 @@ final class VoiceSession: ObservableObject {
                             ],
                         ],
                         [
-                            "name": SendIMessage.functionName,
-                            "description": "Send one iMessage after Tim has heard who you will text and said yes. You write the message. Call it once. accepted means Messages took the request. It does not mean the other person received it.",
+                            "name": LookupContact.functionName,
+                            "description": "Find contacts by name. Returns each match with a stable id and a short label. Several matches are a normal result. Nobody matching says so. This does not send a message.",
                             "parameters": [
                                 "type": "OBJECT",
                                 "properties": [
-                                    "recipient": [
+                                    "name": [
                                         "type": "STRING",
-                                        "description": "The contact name Tim confirmed. Use the name he said.",
+                                        "description": "The person Tim named.",
+                                    ],
+                                ],
+                                "required": ["name"],
+                            ],
+                        ],
+                        [
+                            "name": SendIMessage.functionName,
+                            "description": "Send one iMessage to one contact id from lookup_contact after Tim has heard who you will text and said yes. You write the message. Call it once. A name is not enough when more than one entry matches. accepted means Messages took the request. It does not mean the other person received it.",
+                            "parameters": [
+                                "type": "OBJECT",
+                                "properties": [
+                                    "contactId": [
+                                        "type": "STRING",
+                                        "description": "The contact id from lookup_contact. Do not pass a name.",
                                     ],
                                     "text": [
                                         "type": "STRING",
                                         "description": "The natural message you wrote after he said yes. Do not read this aloud.",
                                     ],
                                 ],
-                                "required": ["recipient", "text"],
+                                "required": ["contactId", "text"],
                             ],
                         ],
                         [
@@ -840,6 +856,8 @@ final class VoiceSession: ObservableObject {
                 dispatchMacPing(callID: callID)
             } else if name == CurrentWeather.functionName {
                 dispatchWeather(callID: callID, args: call["args"] as? [String: Any] ?? [:])
+            } else if name == LookupContact.functionName {
+                dispatchLookup(callID: callID, args: call["args"] as? [String: Any] ?? [:])
             } else if name == SendIMessage.functionName {
                 dispatchSend(callID: callID, args: call["args"] as? [String: Any] ?? [:])
             } else if name == CreateCalendarEvent.functionName {
@@ -945,18 +963,73 @@ final class VoiceSession: ObservableObject {
         }
     }
 
+    private func dispatchLookup(callID: String, args: [String: Any]) {
+        guard handledToolCalls.insert(callID).inserted else { return }
+        let generationAtCall = generation
+        let name = (args["name"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if name.isEmpty {
+            log("Contact lookup had no name; it was not sent to the Mac")
+            let response: [String: Any] = [
+                "status": "refused",
+                "error": "Ask who he means. Nothing was looked up.",
+            ]
+            Task { [weak self] in
+                guard let self, self.generation == generationAtCall, self.active, let sender = self.sender else { return }
+                try? await sender.send([
+                    "toolResponse": [
+                        "functionResponses": [[
+                            "id": callID,
+                            "name": LookupContact.functionName,
+                            "response": response,
+                        ]],
+                    ],
+                ])
+            }
+            return
+        }
+        let gateway = activeGateway
+        let requestKey = LookupContact.requestKey(callID: callID)
+        macToolInFlight += 1
+        jobLine = "Working on that."
+        publishListeningStatus()
+        log("Contact lookup accepted; voice stays live")
+        Task { [weak self] in
+            guard let self else { return }
+            let outcome = await self.performLookup(gateway: gateway, requestKey: requestKey, name: name)
+            guard self.generation == generationAtCall else { return }
+            self.macToolInFlight = max(0, self.macToolInFlight - 1)
+            self.jobLine = outcome.line
+            self.publishListeningStatus()
+            self.log(outcome.logLine)
+            guard self.active, let sender = self.sender else { return }
+            do {
+                try await sender.send([
+                    "toolResponse": [
+                        "functionResponses": [[
+                            "id": callID,
+                            "name": LookupContact.functionName,
+                            "response": outcome.response,
+                        ]],
+                    ],
+                ])
+            } catch {
+                self.log("Contact lookup stayed on screen; it could not be sent back to the voice session")
+            }
+        }
+    }
+
     private func dispatchSend(callID: String, args: [String: Any]) {
         guard handledToolCalls.insert(callID).inserted else { return }
         let generationAtCall = generation
-        let recipient = (args["recipient"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let contactId = (args["contactId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let text = args["text"] as? String ?? ""
-        if recipient.isEmpty || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            log("iMessage send was missing a recipient or text; it was not sent to the Mac")
+        if contactId.isEmpty || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            log("iMessage send was missing a contact id or text; it was not sent to the Mac")
             let response: [String: Any] = [
                 "status": "refused",
                 "accepted": false,
                 "receivedByOtherPerson": false,
-                "error": "Say who the message is for, write it after he says yes, and send nothing until then.",
+                "error": "Look up the contact, wait for yes, and send nothing until then.",
             ]
             Task { [weak self] in
                 guard let self, self.generation == generationAtCall, self.active, let sender = self.sender else { return }
@@ -980,7 +1053,7 @@ final class VoiceSession: ObservableObject {
         log("iMessage send accepted; voice stays live")
         Task { [weak self] in
             guard let self else { return }
-            let outcome = await self.performSend(gateway: gateway, requestKey: requestKey, recipient: recipient, text: text)
+            let outcome = await self.performSend(gateway: gateway, requestKey: requestKey, contactId: contactId, text: text)
             guard self.generation == generationAtCall else { return }
             self.macToolInFlight = max(0, self.macToolInFlight - 1)
             self.jobLine = outcome.line
@@ -1437,10 +1510,65 @@ final class VoiceSession: ObservableObject {
         }
     }
 
+    private func performLookup(
+        gateway: GatewayEndpoint?,
+        requestKey: String,
+        name: String
+    ) async -> (line: String, logLine: String, response: [String: Any]) {
+        guard let gateway else {
+            return (
+                "I can't reach your Mac right now.",
+                "Contact lookup skipped; gateway was not configured",
+                ["status": "unavailable", "error": "Mac gateway is not configured"]
+            )
+        }
+        do {
+            let job = try await gateway.runLookup(requestKey: requestKey, name: name)
+            let line = describeLookup(job)
+            var response = toolPayload(job)
+            response["summary"] = line
+            return (line, "Contact lookup status=\(job.status) executionCount=\(job.executionCount)", response)
+        } catch let error as GatewayError {
+            let line: String
+            switch error {
+            case .unreachable:
+                line = "I can't reach your Mac right now."
+            case .unauthorized:
+                line = "The Mac refused the gateway bearer."
+            case .commandRejected(let message):
+                line = message
+            default:
+                line = "The contact lookup failed."
+            }
+            return (line, "Contact lookup failed without a job result", ["status": "failed", "error": line])
+        } catch {
+            let line = "The contact lookup failed."
+            return (line, "Contact lookup failed without a job result", ["status": "failed", "error": line])
+        }
+    }
+
+    private func describeLookup(_ job: GatewayJob) -> String {
+        switch job.status {
+        case "completed":
+            if let summary = (job.result as? [String: Any])?["summary"] as? String, !summary.isEmpty {
+                return summary
+            }
+            return "The contact lookup finished without a list."
+        case "failed":
+            return "The contact lookup failed on the Mac."
+        case "cancelled":
+            return "The contact lookup was cancelled."
+        case "interrupted":
+            return "The contact lookup was interrupted on the Mac and was not run again."
+        default:
+            return "The contact lookup is \(job.status)."
+        }
+    }
+
     private func performSend(
         gateway: GatewayEndpoint?,
         requestKey: String,
-        recipient: String,
+        contactId: String,
         text: String
     ) async -> (line: String, logLine: String, response: [String: Any]) {
         guard let gateway else {
@@ -1451,7 +1579,7 @@ final class VoiceSession: ObservableObject {
             )
         }
         do {
-            let job = try await gateway.runSend(requestKey: requestKey, recipient: recipient, text: text)
+            let job = try await gateway.runSend(requestKey: requestKey, contactId: contactId, text: text)
             let line = describeSend(job)
             var response = toolPayload(job)
             response["accepted"] = (job.result as? [String: Any])?["accepted"] as? Bool ?? false
@@ -1477,6 +1605,9 @@ final class VoiceSession: ObservableObject {
             let folded = message.lowercased()
             if folded.contains("nobody matches")
                 || folded.contains("several contacts")
+                || folded.contains("not enough")
+                || folded.contains("contact id")
+                || folded.contains("was not found")
                 || folded.contains("no imessage address")
                 || folded.contains("contacts could not be read")
                 || folded.contains("no longer matches") {
