@@ -77,40 +77,21 @@ enum Theme {
 struct ScreenModel: Equatable {
     enum Phase { case idle, connecting, listening, speaking, stopped, couldNotStart }
     enum JobState { case running, failed, stopped, finished }
-    /// The Mac tools the voice can reach, in their order on the orbit.
-    enum Tool: CaseIterable {
-        case mac, weather, message, calendar, request
-
-        var symbol: String {
-            switch self {
-            case .mac: return "desktopcomputer"
-            case .weather: return "cloud.sun"
-            case .message: return "message"
-            case .calendar: return "calendar"
-            case .request: return "doc.text"
-            }
-        }
-
-        var label: String {
-            switch self {
-            case .mac: return "mac"
-            case .weather: return "weather"
-            case .message: return "message"
-            case .calendar: return "calendar"
-            case .request: return "request"
-            }
-        }
-    }
     struct Job: Equatable {
         var state: JobState
         var line: String
-        /// Nil while the line does not say which tool is working ("Working on that.").
-        var tool: Tool?
+        /// 0...1, only when the Mac's progress line gave a percent.
+        var progress: Double?
+        /// "step 2 of 4" from the Mac's progress line.
+        var step: Int?
+        var steps: Int?
     }
 
     var phase: Phase
     var detail: String?
     var job: Job?
+    /// Open requests still running on the Mac besides the one the job line describes.
+    var otherRunning = 0
 
     var isActive: Bool { phase == .connecting || phase == .listening || phase == .speaking }
 
@@ -133,7 +114,7 @@ struct ScreenModel: Equatable {
         self.job = job
     }
 
-    init(status: String, active: Bool, jobLine: String, speaking: Bool) {
+    init(status: String, active: Bool, jobLine: String, speaking: Bool, openRunning: Int = 0) {
         if active {
             if status.hasPrefix("Connecting") {
                 phase = .connecting
@@ -153,17 +134,20 @@ struct ScreenModel: Equatable {
             phase = .stopped
             detail = status == "Stopped by user" ? nil : status
         }
-        job = jobLine.isEmpty ? nil : Job(state: Self.classify(jobLine), line: jobLine, tool: Self.tool(for: jobLine))
-    }
-
-    private static func tool(for line: String) -> Tool? {
-        let lower = line.lowercased()
-        if lower.hasPrefix("working on that") { return nil }
-        if lower.contains("weather") || lower.contains("°c") { return .weather }
-        if lower.contains("mac ping") || lower.contains("pong") { return .mac }
-        if lower.contains("messages") || lower.contains("imessage") || lower.contains("send") { return .message }
-        if lower.contains("calendar") || lower.contains("event") { return .calendar }
-        return .request
+        if !jobLine.isEmpty {
+            var job = Job(state: Self.classify(jobLine), line: jobLine)
+            if job.state == .running {
+                if let match = jobLine.firstMatch(of: #/(\d+(?:\.\d+)?) percent/#), let value = Double(match.1) {
+                    job.progress = min(max(value / 100, 0), 1)
+                }
+                if let match = jobLine.firstMatch(of: #/step (\d+) of (\d+)/#), let step = Int(match.1), let steps = Int(match.2), steps > 0 {
+                    job.step = min(step, steps)
+                    job.steps = steps
+                }
+            }
+            self.job = job
+        }
+        otherRunning = max(0, openRunning - (job?.state == .running ? 1 : 0))
     }
 
     private static func classify(_ line: String) -> JobState {
@@ -196,7 +180,11 @@ extension ScreenModel {
         "listening": ScreenModel(status: "Listening.", active: true, jobLine: "", speaking: false),
         "speaking": ScreenModel(status: "Listening.", active: true, jobLine: "", speaking: true),
         "job-running": ScreenModel(status: "Listening — Working on that.", active: true,
-                                   jobLine: "Still running: Writing the landing page, step 2 of 4, 40 percent.", speaking: false),
+                                   jobLine: "Still running: Writing the landing page, step 2 of 4, 40 percent.", speaking: false,
+                                   openRunning: 2),
+        "two-jobs": ScreenModel(status: "Listening.", active: true,
+                                jobLine: "The file is on this Mac at ~/Sites/q-siri/index.html. Ran 1 time.", speaking: false,
+                                openRunning: 1),
         "job-failed": ScreenModel(status: "Listening.", active: true,
                                   jobLine: "The request failed. No file path.", speaking: false),
         "stopped": ScreenModel(status: "Stopped by user", active: false,
@@ -228,7 +216,8 @@ struct InstrumentScreen: View {
             // Speaking is read from the playback queue, so the timeline also runs the state while live.
             TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !live)) { context in
                 let model = demo ?? ScreenModel(status: session.status, active: session.active,
-                                                jobLine: session.jobLine, speaking: session.isPlayingReply)
+                                                jobLine: session.jobLine, speaking: session.isPlayingReply,
+                                                openRunning: session.runningOpenRequestCount)
                 content(model, time: context.date.timeIntervalSinceReferenceDate)
             }
         }
@@ -246,7 +235,8 @@ struct InstrumentScreen: View {
         VStack(spacing: 0) {
             header
 
-            OrbitalInstrument(phase: model.phase, job: model.job, time: time, still: reduceMotion, onTap: toggle)
+            OrbitalInstrument(phase: model.phase, job: model.job, otherRunning: model.otherRunning,
+                              time: time, still: reduceMotion, onTap: toggle)
                 .frame(maxWidth: .infinity, minHeight: 120, maxHeight: .infinity)
                 .padding(.vertical, 16)
                 .opacity(entered ? 1 : 0)
@@ -292,43 +282,83 @@ struct InstrumentScreen: View {
     }
 }
 
-/// The voice at the centre, the Mac tools it can reach on the orbit. Scales to the square it is given.
+/// Your voice at the centre; the orbit is your Mac, and every job on it is a satellite.
+/// A running job circles the orbit; a finished, failed or stopped one docks at the red index at the top.
 struct OrbitalInstrument: View {
     let phase: ScreenModel.Phase
     let job: ScreenModel.Job?
+    let otherRunning: Int
     let time: TimeInterval
     /// Reduce Motion: every moving part holds one still frame.
     let still: Bool
     let onTap: () -> Void
 
-    enum NodeState { case rest, running, failed, done, stopped }
+    struct Satellite {
+        var state: ScreenModel.JobState
+        var progress: Double?
+        var step: Int?
+        var steps: Int?
+        var angle: Double
+        var primary: Bool
+    }
 
     private static let cycle: TimeInterval = 3.2
-    private static let tools = ScreenModel.Tool.allCases
+    /// Degrees per second a running job travels round the orbit.
+    private static let orbitSpeed = 24.0
+    private static let dock = -Double.pi / 2
 
     private var live: Bool { phase == .connecting || phase == .listening || phase == .speaking }
+
+    private var satellites: [Satellite] {
+        var running: [Satellite] = []
+        var docked: [Satellite] = []
+        if let job {
+            let satellite = Satellite(state: job.state, progress: job.progress, step: job.step, steps: job.steps, angle: Self.dock, primary: true)
+            if job.state == .running { running.append(satellite) } else { docked.append(satellite) }
+        }
+        for _ in 0..<otherRunning {
+            running.append(Satellite(state: .running, angle: 0, primary: false))
+        }
+        // Running jobs share the orbit evenly and start half a turn from the dock.
+        let base = Self.dock + .pi + (still ? 0 : (time * Self.orbitSpeed).truncatingRemainder(dividingBy: 360) * .pi / 180)
+        for index in running.indices {
+            running[index].angle = base + Double(index) * 2 * .pi / Double(running.count)
+        }
+        return docked + running
+    }
 
     var body: some View {
         GeometryReader { geo in
             let side = min(geo.size.width, geo.size.height)
             let center = CGPoint(x: geo.size.width / 2, y: geo.size.height / 2)
             let outer = side / 2 - 4
-            let node = max(outer * 0.2, 26)
-            // Labels sit under each node, so the orbit leaves room for them inside the bezel.
-            let showLabels = outer >= 110
-            let orbit = outer * (showLabels ? 0.68 : 0.74)
+            let orbit = outer * 0.68
             let core = outer * 0.32
+            let size = max(outer * 0.26, 36)
+            let satellites = satellites
 
             ZStack {
                 Canvas { context, _ in
                     drawBezel(&context, center: center, outer: outer)
-                    drawOrbit(&context, center: center, orbit: orbit, node: node, core: core)
+                    drawOrbit(&context, center: center, orbit: orbit)
+                    for satellite in satellites {
+                        drawLink(&context, satellite, center: center, orbit: orbit, core: core, size: size)
+                    }
                     drawVoice(&context, center: center, outer: outer, core: core)
                 }
 
-                ForEach(Array(Self.tools.enumerated()), id: \.offset) { index, tool in
-                    ToolNode(tool: tool, state: state(of: tool), size: node, showLabel: showLabels, labelAbove: index == 0)
-                        .position(point(index, center: center, radius: orbit))
+                Text("your mac")
+                    .font(.system(size: 10, weight: .bold))
+                    .kerning(1.5)
+                    .foregroundColor(Theme.brutalistBlack.opacity(0.6))
+                    .padding(.horizontal, 6)
+                    .background(Theme.voidWhite)
+                    .fixedSize()
+                    .position(x: center.x, y: center.y + orbit)
+
+                ForEach(Array(satellites.enumerated()), id: \.offset) { _, satellite in
+                    JobSatellite(satellite: satellite, size: satellite.primary ? size : size * 0.62, time: time, still: still)
+                        .position(point(satellite.angle, center: center, radius: orbit))
                 }
 
                 Circle()
@@ -345,33 +375,8 @@ struct OrbitalInstrument: View {
         .accessibilityHidden(true)
     }
 
-    private func angle(_ index: Int) -> Double {
-        -Double.pi / 2 + Double(index) * 2 * .pi / Double(Self.tools.count)
-    }
-
-    private func point(_ index: Int, center: CGPoint, radius: CGFloat) -> CGPoint {
-        CGPoint(x: center.x + radius * cos(angle(index)), y: center.y + radius * sin(angle(index)))
-    }
-
-    private func state(of tool: ScreenModel.Tool) -> NodeState {
-        guard let job else { return .rest }
-        if let working = job.tool, working != tool { return .rest }
-        switch job.state {
-        case .running: return .running
-        case .failed: return job.tool == nil ? .rest : .failed
-        case .finished: return job.tool == nil ? .rest : .done
-        case .stopped: return job.tool == nil ? .rest : .stopped
-        }
-    }
-
-    /// 0...1 progress of the light along spoke `index`, or nil while it rests between runs.
-    private func travel(_ index: Int) -> Double? {
-        if still { return 0.7 }
-        // Without a known tool, the light ripples out to every spoke a beat apart.
-        let delay = job?.tool == nil ? Double(index) * 0.35 : 0
-        let phase = (time - delay).truncatingRemainder(dividingBy: Self.cycle) / Self.cycle
-        let p = (phase < 0 ? phase + 1 : phase) / 0.65
-        return p <= 1 ? p : nil
+    private func point(_ angle: Double, center: CGPoint, radius: CGFloat) -> CGPoint {
+        CGPoint(x: center.x + radius * cos(angle), y: center.y + radius * sin(angle))
     }
 
     private func drawBezel(_ context: inout GraphicsContext, center: CGPoint, outer: CGFloat) {
@@ -382,8 +387,8 @@ struct OrbitalInstrument: View {
             let a = (degrees - 90) * .pi / 180
             let inner = outer * (major ? 0.9 : 0.95)
             var path = Path()
-            path.move(to: CGPoint(x: center.x + inner * cos(a), y: center.y + inner * sin(a)))
-            path.addLine(to: CGPoint(x: center.x + outer * cos(a), y: center.y + outer * sin(a)))
+            path.move(to: point(a, center: center, radius: inner))
+            path.addLine(to: point(a, center: center, radius: outer))
             var color = Theme.brutalistBlack.opacity(major ? 0.7 : 0.25)
             if i == 0 { color = Theme.schematicRed }
             if phase == .connecting && !still {
@@ -394,32 +399,43 @@ struct OrbitalInstrument: View {
         }
     }
 
-    private func drawOrbit(_ context: inout GraphicsContext, center: CGPoint, orbit: CGFloat, node: CGFloat, core: CGFloat) {
+    private func drawOrbit(_ context: inout GraphicsContext, center: CGPoint, orbit: CGFloat) {
         let ring = Path(ellipseIn: CGRect(x: center.x - orbit, y: center.y - orbit, width: orbit * 2, height: orbit * 2))
-        context.stroke(ring, with: .color(Theme.brutalistBlack.opacity(0.35)), style: StrokeStyle(lineWidth: 1, dash: [2, 5]))
+        context.stroke(ring, with: .color(Theme.brutalistBlack.opacity(0.45)), style: StrokeStyle(lineWidth: 1, dash: [2, 5]))
+    }
 
-        let spokeStart = core / 2 + core * 0.56
-        for (index, tool) in Self.tools.enumerated() {
-            let a = angle(index)
-            let from = CGPoint(x: center.x + spokeStart * cos(a), y: center.y + spokeStart * sin(a))
-            let toRadius = orbit - node / 2 - 3
-            let to = CGPoint(x: center.x + toRadius * cos(a), y: center.y + toRadius * sin(a))
-            var spoke = Path()
-            spoke.move(to: from)
-            spoke.addLine(to: to)
-            let state = state(of: tool)
-            switch state {
-            case .failed:
-                context.stroke(spoke, with: .color(Theme.schematicRed), lineWidth: 1.5)
-            case .done:
-                context.stroke(spoke, with: .color(Theme.brutalistBlack.opacity(0.7)), lineWidth: 1.5)
-            default:
-                context.stroke(spoke, with: .color(Theme.brutalistBlack.opacity(0.18)), lineWidth: 1)
+    /// The line from your voice to a job: a red light runs along it while the job works.
+    private func drawLink(_ context: inout GraphicsContext, _ satellite: Satellite, center: CGPoint, orbit: CGFloat, core: CGFloat, size: CGFloat) {
+        let radius = satellite.primary ? size / 2 : size * 0.31
+        let from = point(satellite.angle, center: center, radius: core / 2 + core * 0.56)
+        let to = point(satellite.angle, center: center, radius: orbit - radius - 3)
+        var link = Path()
+        link.move(to: from)
+        link.addLine(to: to)
+        switch satellite.state {
+        case .failed:
+            context.stroke(link, with: .color(Theme.schematicRed), lineWidth: 1.5)
+        case .finished:
+            context.stroke(link, with: .color(Theme.brutalistBlack.opacity(0.7)), lineWidth: 1.5)
+        case .stopped:
+            context.stroke(link, with: .color(Theme.brutalistBlack.opacity(0.25)), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+        case .running:
+            context.stroke(link, with: .color(Theme.brutalistBlack.opacity(0.2)), lineWidth: 1)
+            // A fading trail on the orbit behind the job, the way it came.
+            let trailEnd = satellite.angle - Double(radius + 2) / Double(orbit)
+            let segments = 14
+            for i in 0..<segments {
+                let a0 = trailEnd - 1.0 * Double(segments - i) / Double(segments)
+                let a1 = trailEnd - 1.0 * Double(segments - i - 1) / Double(segments)
+                var arc = Path()
+                arc.addArc(center: center, radius: orbit, startAngle: .radians(a0), endAngle: .radians(a1), clockwise: false)
+                context.stroke(arc, with: .color(Theme.schematicRed.opacity(Double(i + 1) / Double(segments))),
+                               lineWidth: satellite.primary ? 2 : 1.5)
             }
-            guard state == .running, let p = travel(index) else { continue }
-
-            let head = CGPoint(x: from.x + (to.x - from.x) * p, y: from.y + (to.y - from.y) * p)
-            let tailP = max(0, p - 0.4)
+            let raw = still ? 0.7 : time.truncatingRemainder(dividingBy: Self.cycle) / Self.cycle / 0.65
+            guard raw <= 1 else { return }
+            let head = CGPoint(x: from.x + (to.x - from.x) * raw, y: from.y + (to.y - from.y) * raw)
+            let tailP = max(0, raw - 0.4)
             let tail = CGPoint(x: from.x + (to.x - from.x) * tailP, y: from.y + (to.y - from.y) * tailP)
             var comet = Path()
             comet.move(to: tail)
@@ -429,14 +445,6 @@ struct OrbitalInstrument: View {
             context.drawLayer { layer in
                 layer.addFilter(.shadow(color: Theme.schematicRed, radius: 5))
                 layer.fill(Path(ellipseIn: CGRect(x: head.x - 3, y: head.y - 3, width: 6, height: 6)), with: .color(Theme.schematicRed))
-            }
-            // When the light lands, a ring opens round the node.
-            if p > 0.85 {
-                let n = point(index, center: center, radius: orbit)
-                let grow = (p - 0.85) / 0.15
-                let r = node / 2 + 2 + 8 * grow
-                context.stroke(Path(ellipseIn: CGRect(x: n.x - r, y: n.y - r, width: r * 2, height: r * 2)),
-                               with: .color(Theme.schematicRed.opacity(1 - grow)), lineWidth: 1)
             }
         }
     }
@@ -458,8 +466,8 @@ struct OrbitalInstrument: View {
             let wave = (sin(3 * a + 2.4 * t) * 0.5 + 0.5) * (sin(5 * a - 1.3 * t) * 0.5 + 0.5)
             let length = outer * (base + amplitude * wave)
             var bar = Path()
-            bar.move(to: CGPoint(x: center.x + start * cos(a), y: center.y + start * sin(a)))
-            bar.addLine(to: CGPoint(x: center.x + (start + length) * cos(a), y: center.y + (start + length) * sin(a)))
+            bar.move(to: point(a, center: center, radius: start))
+            bar.addLine(to: point(a, center: center, radius: start + length))
             context.stroke(bar, with: .color(color), style: StrokeStyle(lineWidth: max(1.5, outer * 0.012), lineCap: .round))
         }
     }
@@ -485,67 +493,76 @@ struct OrbitalInstrument: View {
     }
 }
 
-struct ToolNode: View {
-    let tool: ScreenModel.Tool
-    let state: OrbitalInstrument.NodeState
+/// One job on the Mac. Running: a progress ring (percent, steps, or a turning arc when the Mac gave neither).
+/// Done: black with a check. Failed: red with a cross. Stopped: hollow.
+struct JobSatellite: View {
+    let satellite: OrbitalInstrument.Satellite
     let size: CGFloat
-    let showLabel: Bool
-    /// The top node's spoke runs down from it, so its label goes above.
-    let labelAbove: Bool
+    let time: TimeInterval
+    let still: Bool
 
     var body: some View {
-        Circle()
-            .fill(fill)
-            .overlay(Circle().stroke(stroke, lineWidth: state == .rest || state == .stopped ? 1 : 1.5))
-            .overlay(
-                Image(systemName: tool.symbol)
-                    .font(.system(size: size * 0.4, weight: .semibold))
-                    .foregroundColor(glyph)
-            )
-            .frame(width: size, height: size)
-            .overlay(alignment: labelAbove ? .bottom : .top) {
-                if showLabel {
-                    Text(tool.label)
-                        .font(.system(size: 10, weight: .bold))
-                        .kerning(1.5)
-                        .foregroundColor(label)
-                        .fixedSize()
-                        .offset(y: labelAbove ? -(size + 4) : size + 4)
-                }
+        ZStack {
+            Circle().fill(fill)
+            switch satellite.state {
+            case .running:
+                Circle().stroke(Theme.brutalistBlack.opacity(0.15), lineWidth: ring)
+                progressRing
+                Text(centreText)
+                    .font(.system(size: size * 0.26, weight: .bold, design: .monospaced))
+                    .foregroundColor(Theme.schematicRed)
+                    .minimumScaleFactor(0.5)
+                    .lineLimit(1)
+                    .padding(ring + 2)
+            case .finished:
+                Image(systemName: "checkmark").font(.system(size: size * 0.4, weight: .bold)).foregroundColor(Theme.voidWhite)
+            case .failed:
+                Image(systemName: "xmark").font(.system(size: size * 0.4, weight: .bold)).foregroundColor(Theme.voidWhite)
+            case .stopped:
+                Circle().stroke(Theme.brutalistBlack.opacity(0.35), lineWidth: 1)
+                RoundedRectangle(cornerRadius: 1).fill(Theme.brutalistBlack.opacity(0.35)).frame(width: size * 0.26, height: size * 0.26)
             }
+        }
+        .frame(width: size, height: size)
     }
+
+    private var ring: CGFloat { max(2, size * 0.09) }
 
     private var fill: Color {
-        switch state {
+        switch satellite.state {
+        case .finished: return Theme.brutalistBlack
         case .failed: return Theme.schematicRed
-        case .done: return Theme.brutalistBlack
-        default: return Theme.voidWhite
+        case .running, .stopped: return Theme.voidWhite
         }
     }
 
-    private var stroke: Color {
-        switch state {
-        case .rest: return Theme.brutalistBlack.opacity(0.8)
-        case .running, .failed: return Theme.schematicRed
-        case .done: return Theme.brutalistBlack
-        case .stopped: return Theme.brutalistBlack.opacity(0.3)
-        }
+    private var centreText: String {
+        if let progress = satellite.progress { return "\(Int((progress * 100).rounded()))%" }
+        if let step = satellite.step, let steps = satellite.steps { return "\(step)/\(steps)" }
+        return ""
     }
 
-    private var glyph: Color {
-        switch state {
-        case .rest: return Theme.brutalistBlack
-        case .running: return Theme.schematicRed
-        case .failed, .done: return Theme.voidWhite
-        case .stopped: return Theme.brutalistBlack.opacity(0.4)
-        }
-    }
-
-    private var label: Color {
-        switch state {
-        case .running, .failed: return Theme.schematicRed
-        case .stopped: return Theme.brutalistBlack.opacity(0.4)
-        default: return Theme.brutalistBlack.opacity(0.7)
+    @ViewBuilder
+    private var progressRing: some View {
+        if let progress = satellite.progress {
+            Circle()
+                .trim(from: 0, to: progress)
+                .stroke(Theme.schematicRed, style: StrokeStyle(lineWidth: ring, lineCap: .butt))
+                .rotationEffect(.degrees(-90))
+        } else if let step = satellite.step, let steps = satellite.steps {
+            // One arc per step: done steps solid, the current one faint.
+            ForEach(0..<steps, id: \.self) { index in
+                let gap = steps > 1 ? 0.03 : 0
+                Circle()
+                    .trim(from: Double(index) / Double(steps) + gap, to: Double(index + 1) / Double(steps) - gap)
+                    .stroke(Theme.schematicRed.opacity(index < step - 1 ? 1 : index == step - 1 ? 0.35 : 0), lineWidth: ring)
+                    .rotationEffect(.degrees(-90))
+            }
+        } else {
+            Circle()
+                .trim(from: 0, to: 0.25)
+                .stroke(Theme.schematicRed, style: StrokeStyle(lineWidth: ring, lineCap: .butt))
+                .rotationEffect(.degrees(still ? -90 : (time * 180).truncatingRemainder(dividingBy: 360)))
         }
     }
 }
