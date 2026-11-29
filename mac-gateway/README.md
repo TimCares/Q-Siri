@@ -118,7 +118,7 @@ If `geminiKeyConfigured` is false, Start tells you to set the key. With both gat
 Check the mint contract and the non-blocking ping without a phone:
 
 ```sh
-node --test mac-gateway/test-voice-wire.mjs mac-gateway/test-open-cancel.mjs mac-gateway/test-restart.mjs
+node --test mac-gateway/test-voice-wire.mjs mac-gateway/test-open-cancel.mjs mac-gateway/test-restart.mjs mac-gateway/test-open-many.mjs
 node --test site-worker/fixture.mjs
 node mac-gateway/prove.mjs
 ```

@@ -37,26 +37,47 @@ enum OpenStop {
 enum OpenResume {
     /// A lost check is not a failed job. The same id is read again.
     static let uncheckedLine = "The same request is still open. The Mac could not be checked just now."
+    /// Starts the text turn that carries a result from an earlier voice session. The model is told it is not the user.
+    static let updatePrefix = "Mac update:"
 }
 
-/// The open-request id the phone already has. It survives a new voice session.
+/// Every open-request id the phone still has, oldest first. It survives a new voice session.
 enum OpenJobStore {
-    private static let key = "qsiri.open.job.id"
+    private static let key = "qsiri.open.job.ids"
+    /// Earlier builds kept one id here. It is read once into the list.
+    private static let singleKey = "qsiri.open.job.id"
 
-    static func load() -> String? {
-        let value = UserDefaults.standard.string(forKey: key)?
-            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return value.isEmpty ? nil : value
+    static func load() -> [String] {
+        let defaults = UserDefaults.standard
+        var ids = (defaults.stringArray(forKey: key) ?? [])
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        if let single = defaults.string(forKey: singleKey)?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !single.isEmpty {
+            if !ids.contains(single) { ids.insert(single, at: 0) }
+            defaults.set(ids, forKey: key)
+            defaults.removeObject(forKey: singleKey)
+        }
+        var seen = Set<String>()
+        return ids.filter { seen.insert($0).inserted }
     }
 
-    static func save(_ id: String) {
+    static func add(_ id: String) {
         let value = id.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !value.isEmpty else { return }
-        UserDefaults.standard.set(value, forKey: key)
+        var ids = load()
+        guard !ids.contains(value) else { return }
+        ids.append(value)
+        UserDefaults.standard.set(ids, forKey: key)
     }
 
-    static func clear() {
-        UserDefaults.standard.removeObject(forKey: key)
+    static func remove(_ id: String) {
+        let ids = load().filter { $0 != id }
+        UserDefaults.standard.set(ids, forKey: key)
+    }
+
+    static func contains(_ id: String) -> Bool {
+        load().contains(id)
     }
 }
 

@@ -336,12 +336,13 @@ test('the phone source reads the stored open job and does not submit it again', 
   const voice = readFileSync(path.resolve(gatewayRoot, '../ios/QSiri/VoiceSession.swift'), 'utf8');
   const gateway = readFileSync(path.resolve(gatewayRoot, '../ios/QSiri/MacGateway.swift'), 'utf8');
 
-  const adoptStart = voice.indexOf('private func adoptRememberedOpenJob');
+  const adoptStart = voice.indexOf('private func adoptRememberedOpenJobs');
   const adoptEnd = voice.indexOf('private func watchRememberedOpenJob');
   assert.ok(adoptStart > 0 && adoptEnd > adoptStart);
   const adopt = voice.slice(adoptStart, adoptEnd);
+  assert.match(adopt, /for id in OpenJobStore\.load\(\)/);
   assert.match(adopt, /readJob\(id:/);
-  assert.match(adopt, /OpenJobStore\.clear\(\)/);
+  assert.match(adopt, /OpenJobStore\.remove\(id\)/);
   assert.match(adopt, /it was not started again/);
   assert.equal(adopt.includes('submitOpen'), false);
   assert.equal(adopt.includes('runOpen'), false);
@@ -362,7 +363,7 @@ test('the phone source reads the stored open job and does not submit it again', 
   assert.equal(voice.includes('does not start the work again'), false);
 
   const watchStart = voice.indexOf('private func watchRememberedOpenJob');
-  const watchEnd = voice.indexOf('private func finishRememberedJob');
+  const watchEnd = voice.indexOf('private func sayOpenResult');
   assert.ok(watchStart > 0 && watchEnd > watchStart);
   const watch = voice.slice(watchStart, watchEnd);
   assert.match(watch, /readJob\(id:/);
@@ -388,6 +389,6 @@ test('the phone source reads the stored open job and does not submit it again', 
   assert.match(gateway, /OpenJobStore/);
   assert.match(gateway, /The same request is still open/);
   assert.match(gateway, /qsiri\.open\.job\.id/);
-  assert.match(voice, /OpenJobStore\.save/);
+  assert.match(voice, /OpenJobStore\.add/);
   assert.match(voice, /OpenResume\.uncheckedLine/);
 });
