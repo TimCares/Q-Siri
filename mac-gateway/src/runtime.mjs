@@ -32,7 +32,8 @@ function publicJob(row) {
  * In-process workers over the durable ledger.
  * Same rules as the CAR-4 controller, without importing that experiment:
  * one execution per accepted request key, cancel waits until the worker settles,
- * and a dead process does not start the work again.
+ * and a dead process does not start a running or cancelling job again.
+ * Queued work can start after those rows are interrupted.
  */
 export function createRuntime(ledger, options = {}) {
   const { db, transaction } = ledger;
@@ -278,5 +279,6 @@ export function createRuntime(ledger, options = {}) {
     frozen = true;
   }
 
+  pump();
   return { submit, getJob, getJobByKey, cancel, cancelOpenRequest, events, health, freeze };
 }
