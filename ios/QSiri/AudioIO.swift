@@ -69,6 +69,13 @@ final class AudioIO {
         return nil
     }
 
+    /// True once the input node reports the same rate as the active hardware.
+    var inputMatchesHardware: Bool {
+        let hardware = AVAudioSession.sharedInstance().sampleRate
+        let input = engine.inputNode.outputFormat(forBus: 0)
+        return hardware > 0 && input.sampleRate > 0 && abs(hardware - input.sampleRate) <= 1
+    }
+
     /// Activating before the Live socket opens lets AirPods finish switching to the
     /// headset microphone while the token and setup are still in flight.
     func prepareSession() throws {
