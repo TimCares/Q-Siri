@@ -91,6 +91,11 @@ final class VoiceSession: ObservableObject {
         : "Physical iOS device runtime"
     #endif
 
+    /// Display only: true while reply audio is queued on the speaker. Not published; read it on a timer.
+    var isPlayingReply: Bool { active && audio.bufferedSeconds > 0 }
+    /// Display only: open requests still running on the Mac. Not published; read it on a timer.
+    var runningOpenRequestCount: Int { runningOpenJobIDs.filter { !stoppedOpenJobIDs.contains($0) }.count }
+
     init() {
         gatewayURL = UserDefaults.standard.string(forKey: Self.gatewayURLKey) ?? ""
         gatewayToken = GatewayKeychain.load() ?? ""
