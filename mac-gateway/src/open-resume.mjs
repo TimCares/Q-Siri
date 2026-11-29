@@ -1,13 +1,15 @@
 const TERMINAL = new Set(['completed', 'failed', 'cancelled', 'interrupted']);
 
 /**
- * What the phone does with one open request after a drop or a new Start.
+ * What the phone does with one open request after a drop, a new Start, or new words.
  * The phone in ios/QSiri/VoiceSession.swift follows the same actions.
  *
  * intent `start` is the Start button. It never submits.
- * intent `check` is the next read of a job the phone already has.
- * intent `submit` is a new open_request. It submits only when nothing is open.
- * A remembered job is not submitted again. A finished job is cleared and left finished.
+ * intent `check` is the next read of a job the phone already has. It never submits.
+ * intent `submit` is a new open_request with new words. While a job is still running,
+ * it starts another job and leaves the first one running. It does not submit when
+ * the Mac cannot be checked, so a lost read cannot send the remembered words again.
+ * A finished job is not repeated. A later submit can start.
  * `found: false` means the id is not on the Mac. `job: null` with `found: true` means the check could not reach the Mac.
  */
 export function nextOpenCheck({ rememberedJobId, job, intent, found = true }) {
@@ -34,5 +36,6 @@ export function nextOpenCheck({ rememberedJobId, job, intent, found = true }) {
     if (openIntent) return { action: 'submit-new', submit: true, clear: true, jobId: null };
     return { action: 'finished', submit: false, clear: true, jobId: job.id ?? rememberedJobId };
   }
+  if (openIntent) return { action: 'submit-another', submit: true, clear: false, jobId: null };
   return { action: 'read', submit: false, clear: false, jobId: rememberedJobId };
 }

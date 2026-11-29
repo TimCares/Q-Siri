@@ -51,14 +51,15 @@ A spoken stop on a phone has not been run for this handoff. The Mac path is cove
 
 ## Same open request after the phone loses the Mac
 
-Rebuild the iPhone app after this change. The gateway already serves `GET /v1/jobs/:id` on current main, so this branch does not require a gateway restart unless the running process is older than that route. Do not send a message. Do not run this on a phone for this handoff.
+Rebuild the iPhone app after this change. The gateway already serves `GET /v1/jobs/:id` and accepts a second `open.request` while one is running, so this branch does not require a gateway restart unless the running process is older than those routes. Do not send a message. Do not run this on a phone for this handoff.
 
 1. Start an open request and leave it running.
 2. Drop the phone's connection to the Mac, or stop the voice session and tap Start again.
 3. The line under the status is that same job's real status. The phone does not send the words a second time. `executionCount` stays the same.
-4. When the job is already finished, Start does not run it again. With nothing running, Start is unchanged.
+4. While that job is still running, say a different request. The phone posts those new words as their own job. The first job keeps running, and its `executionCount` stays the same.
+5. When a job is already finished, Start does not run it again. A later new request can start. With nothing running, Start is unchanged.
 
-Local result: go for this reconnect check. `node --test mac-gateway/test-open-resume.mjs` reads the same job id and does not submit again. No-go for a phone session: this was not run on a phone and was not run with a live model. Xcode was not run.
+Local result: go for the reconnect check and for a second posted request while the first is still running. `node --test mac-gateway/test-open-resume.mjs` covers both, with no phone and no live model. No-go for a phone session: this was not run on a phone and was not run with a live model. Xcode was not run.
 
 ## Install on Tim’s iPhone
 

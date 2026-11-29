@@ -14,7 +14,7 @@ final class VoiceSession: ObservableObject {
 
     send_imessage asks the Mac to send one iMessage. Ask for one recipient and the exact text when either is missing. The recipient is the phone number or email the user says. Do not invent either. Repeat that recipient and that exact text, then wait. Call send_imessage only after the user says yes to that same recipient and that same text. Call it once. If the result says Messages accepted the request, say that. Do not say the other person received it. If the result says the test contact is not named, or the recipient was refused, say that and stop. Do not call the tool again for that request. The same yes must not send twice. A different message needs its own recipient, text, repeat, and yes.
 
-    open_request hands the user's own words to the Mac as one open-ended request. When the user asks for something that is not a ping, not the weather, and not a confirmed iMessage, call open_request once with those words. It runs in the background. Tell them it has started and keep the conversation going. While it runs you may get open_request updates with status running and a progress line from the Mac. Say that line in a few words and that it is still running. Progress is not a result. Even 100 percent does not mean it is finished. If no update has come, do not guess what the Mac is doing. It is finished only when an update has status completed, failed, or interrupted. Then say that result, not an earlier progress line. If the status is cancelled, say the request was stopped. Do not say the work finished, and do not invent a file. Say a local file path only when the tool result includes previewPath. If there is no previewPath, say there is no file yet. Do not invent a URL. If a request is already running, including after a new Start, the tool reads that same job and does not start the work again. Say that status. A finished job stays finished.
+    open_request hands the user's own words to the Mac as one open-ended request. When the user asks for something that is not a ping, not the weather, and not a confirmed iMessage, call open_request once with those words. It runs in the background. Tell them it has started and keep the conversation going. While it runs you may get open_request updates with status running and a progress line from the Mac. Say that line in a few words and that it is still running. Progress is not a result. Even 100 percent does not mean it is finished. If no update has come, do not guess what the Mac is doing. It is finished only when an update has status completed, failed, or interrupted. Then say that result, not an earlier progress line. If the status is cancelled, say the request was stopped. Do not say the work finished, and do not invent a file. Say a local file path only when the tool result includes previewPath. If there is no previewPath, say there is no file yet. Do not invent a URL. When the user asks for something new, call open_request again with those new words even if another request is still running. That starts its own job. The first one keeps running. Say the new one has started. A lost connection or a new Start reads the job the phone already has and does not send those words again. A finished job stays finished and is not started again. A later new request can start.
 
     stop_request stops the open request that is already running. When the user says stop, call stop_request once. Do not call it to cancel the weather, a message, or a calendar event. Do not send anything. If the result summary is "The request was stopped.", say that. Do not say the work finished, and do not invent a file. If the summary is "Nothing is running.", say that. Keep listening. The microphone stays open.
 
@@ -64,6 +64,8 @@ final class VoiceSession: ObservableObject {
     private var awaitingOpenID = false
     private var openRequestLive = false
     private var openStopAnnounced = false
+    /// Each spoken open_request. An older job must not replace a newer one in the phone's memory.
+    private var openStartGeneration = 0
     /// Minimum gap between spoken progress updates for one request, counted from the start.
     private static let progressSpeechInterval: TimeInterval = 15
     private static let gatewayURLKey = "qsiri.gateway.url"
@@ -529,7 +531,7 @@ final class VoiceSession: ObservableObject {
                         ],
                         [
                             "name": OpenRequest.functionName,
-                            "description": "Hand the user's words to the Mac as one open-ended request. It runs in the background: say it has started and keep talking. Updates with status running carry the Mac's progress line and are not a result. Say a local file path only when the result includes previewPath.",
+                            "description": "Hand the user's words to the Mac as one open-ended request. It runs in the background: say it has started and keep talking. A new request starts its own job even if another one is still running. The first one keeps running. Updates with status running carry the Mac's progress line and are not a result. Say a local file path only when the result includes previewPath.",
                             "behavior": "NON_BLOCKING",
                             "parameters": [
                                 "type": "OBJECT",
@@ -732,29 +734,12 @@ final class VoiceSession: ObservableObject {
         }
     }
 
+    /// A spoken open_request with new words starts its own job. A job that is already running keeps running.
     private func dispatchOpen(callID: String, args: [String: Any]) {
         guard handledToolCalls.insert(callID).inserted else { return }
         let generationAtCall = generation
         let request = (args["request"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let gateway = activeGateway
-        if let remembered = runningOpenJobID ?? OpenJobStore.load() {
-            Task { [weak self] in
-                guard let self else { return }
-                let held = await self.answerWithSameOpenJob(
-                    callID: callID,
-                    gateway: gateway,
-                    jobID: remembered,
-                    generationAtCall: generationAtCall
-                )
-                guard self.generation == generationAtCall, !held else { return }
-                guard !request.isEmpty else {
-                    self.refuseEmptyOpen(callID: callID, generationAtCall: generationAtCall)
-                    return
-                }
-                self.beginOpen(callID: callID, request: request, gateway: gateway, generationAtCall: generationAtCall)
-            }
-            return
-        }
         if request.isEmpty {
             refuseEmptyOpen(callID: callID, generationAtCall: generationAtCall)
             return
@@ -783,6 +768,9 @@ final class VoiceSession: ObservableObject {
     }
 
     private func beginOpen(callID: String, request: String, gateway: GatewayEndpoint?, generationAtCall: UUID) {
+        openStartGeneration += 1
+        let startGeneration = openStartGeneration
+        let priorID = runningOpenJobID ?? OpenJobStore.load()
         openWatch?.cancel()
         openWatch = nil
         let requestKey = OpenRequest.requestKey(callID: callID)
@@ -795,29 +783,22 @@ final class VoiceSession: ObservableObject {
         Task { [weak self] in
             guard let self else { return }
             let outcome = await self.performOpen(gateway: gateway, requestKey: requestKey, text: request, onAccepted: { [weak self] job in
-                await self?.noteOpenAccepted(job)
+                guard let self, self.openStartGeneration == startGeneration else { return }
+                self.noteOpenAccepted(job)
             }) { [weak self] progress in
                 await self?.reportOpenProgress(progress, callID: callID, generationAtCall: generationAtCall)
             }
             guard self.generation == generationAtCall else { return }
             self.openProgressShown[callID] = nil
             self.openProgressSpoken[callID] = nil
-            self.awaitingOpenID = false
-            if let keep = outcome.keepJobID {
-                self.runningOpenJobID = keep
-                self.openRequestLive = true
-                OpenJobStore.save(keep)
-            } else {
-                self.openRequestLive = false
-                if self.runningOpenJobID != nil {
-                    self.runningOpenJobID = nil
-                }
-                if outcome.clearStored {
-                    OpenJobStore.clear()
-                }
+            if self.openStartGeneration == startGeneration {
+                self.awaitingOpenID = false
+            }
+            if self.openStartGeneration == startGeneration {
+                self.rememberOpenOutcome(outcome, priorID: priorID, gateway: gateway)
             }
             self.macToolInFlight = max(0, self.macToolInFlight - 1)
-            if !self.openStopAnnounced {
+            if self.openStartGeneration == startGeneration, !self.openStopAnnounced {
                 self.jobLine = outcome.line
             }
             self.publishListeningStatus()
@@ -839,6 +820,49 @@ final class VoiceSession: ObservableObject {
                 self.log("Open request result stayed on screen; it could not be sent back to the voice session")
             }
         }
+    }
+
+    /// A new job replaces the remembered id. A failed new request leaves the previous job running.
+    private func rememberOpenOutcome(
+        _ outcome: (line: String, logLine: String, response: [String: Any], keepJobID: String?, clearStored: Bool),
+        priorID: String?,
+        gateway: GatewayEndpoint?
+    ) {
+        if let keep = outcome.keepJobID {
+            runningOpenJobID = keep
+            openRequestLive = true
+            OpenJobStore.save(keep)
+            return
+        }
+        if outcome.clearStored {
+            let current = runningOpenJobID ?? OpenJobStore.load()
+            if priorID == nil || current == nil || current != priorID {
+                runningOpenJobID = nil
+                OpenJobStore.clear()
+                openRequestLive = false
+            }
+            return
+        }
+        let current = runningOpenJobID ?? OpenJobStore.load()
+        if let priorID, current == nil || current == priorID {
+            runningOpenJobID = priorID
+            openRequestLive = true
+            OpenJobStore.save(priorID)
+            if let gateway {
+                watchRememberedOpenJob(gateway: gateway, id: priorID)
+            }
+            return
+        }
+        if let current {
+            runningOpenJobID = current
+            openRequestLive = true
+            OpenJobStore.save(current)
+            if let gateway {
+                watchRememberedOpenJob(gateway: gateway, id: current)
+            }
+            return
+        }
+        openRequestLive = false
     }
 
     private func noteOpenAccepted(_ job: GatewayJob) {
@@ -1291,97 +1315,6 @@ final class VoiceSession: ObservableObject {
         }
     }
 
-    /// Returns true when this call kept the same job and did not submit the words.
-    private func answerWithSameOpenJob(
-        callID: String,
-        gateway: GatewayEndpoint?,
-        jobID: String,
-        generationAtCall: UUID
-    ) async -> Bool {
-        guard let gateway else {
-            runningOpenJobID = jobID
-            openRequestLive = true
-            jobLine = OpenResume.uncheckedLine
-            log("Open request kept its job id; gateway was not configured")
-            await sendOpenRead(callID: callID, generationAtCall: generationAtCall, response: [
-                "status": "running",
-                "summary": OpenResume.uncheckedLine,
-            ])
-            return true
-        }
-        do {
-            let job = try await gateway.readJob(id: jobID)
-            guard generation == generationAtCall else { return true }
-            if let command = job.command, command != OpenRequest.command {
-                OpenJobStore.clear()
-                if runningOpenJobID == jobID {
-                    runningOpenJobID = nil
-                    openRequestLive = false
-                }
-                return false
-            }
-            if job.isTerminal {
-                OpenJobStore.clear()
-                if runningOpenJobID == job.id {
-                    runningOpenJobID = nil
-                    openRequestLive = false
-                }
-                log("Open request already finished status=\(job.status) executionCount=\(job.executionCount); it was not started again")
-                return false
-            }
-            runningOpenJobID = job.id
-            openRequestLive = true
-            OpenJobStore.save(job.id)
-            let line = describeOpen(job)
-            jobLine = line
-            log("Open request read status=\(job.status) executionCount=\(job.executionCount)")
-            var response = toolPayload(job)
-            response["summary"] = line
-            await sendOpenRead(callID: callID, generationAtCall: generationAtCall, response: response)
-            return true
-        } catch GatewayError.unreachable {
-            guard generation == generationAtCall else { return true }
-            runningOpenJobID = jobID
-            openRequestLive = true
-            OpenJobStore.save(jobID)
-            jobLine = OpenResume.uncheckedLine
-            log("Open request kept its job id; the next check reads that job")
-            await sendOpenRead(callID: callID, generationAtCall: generationAtCall, response: [
-                "status": "running",
-                "summary": OpenResume.uncheckedLine,
-            ])
-            return true
-        } catch {
-            guard generation == generationAtCall else { return true }
-            OpenJobStore.clear()
-            if runningOpenJobID == jobID {
-                runningOpenJobID = nil
-                openRequestLive = false
-            }
-            log("Open request id was not on the Mac; it was not started again")
-            return false
-        }
-    }
-
-    private func sendOpenRead(callID: String, generationAtCall: UUID, response: [String: Any]) async {
-        guard generation == generationAtCall, active, let sender else { return }
-        do {
-            try await sender.send([
-                "toolResponse": [
-                    "functionResponses": [[
-                        "id": callID,
-                        "name": OpenRequest.functionName,
-                        "response": response,
-                        "willContinue": false,
-                        "scheduling": "WHEN_IDLE",
-                    ]],
-                ],
-            ])
-        } catch {
-            log("Open request status stayed on screen; it could not be sent back to the voice session")
-        }
-    }
-
     private func performOpen(
         gateway: GatewayEndpoint?,
         requestKey: String,
@@ -1390,16 +1323,6 @@ final class VoiceSession: ObservableObject {
         onProgress: @escaping (GatewayProgress) async -> Void
     ) async -> (line: String, logLine: String, response: [String: Any], keepJobID: String?, clearStored: Bool) {
         guard let gateway else {
-            let kept = OpenJobStore.load()
-            if let kept {
-                return (
-                    OpenResume.uncheckedLine,
-                    "Open request kept its job id; gateway was not configured",
-                    ["status": "running", "summary": OpenResume.uncheckedLine],
-                    kept,
-                    false
-                )
-            }
             return (
                 "I can't reach your Mac right now. No file path.",
                 "Open request skipped; gateway was not configured",
@@ -1429,19 +1352,6 @@ final class VoiceSession: ObservableObject {
             }
             return (line, "Open request status=\(job.status) executionCount=\(job.executionCount)", response, job.id, false)
         } catch let error as GatewayError {
-            if let kept = OpenJobStore.load() {
-                if case .unauthorized = error {
-                    let line = "The Mac refused the gateway bearer. No file path."
-                    return (line, "Open request kept its job id; the bearer was rejected", ["status": "failed", "error": line], kept, false)
-                }
-                return (
-                    OpenResume.uncheckedLine,
-                    "Open request kept its job id after a lost connection",
-                    ["status": "running", "summary": OpenResume.uncheckedLine],
-                    kept,
-                    false
-                )
-            }
             let line: String
             switch error {
             case .unreachable:
@@ -1453,15 +1363,6 @@ final class VoiceSession: ObservableObject {
             }
             return (line, "Open request failed without a job result", ["status": "failed", "error": line], nil, false)
         } catch {
-            if let kept = OpenJobStore.load() {
-                return (
-                    OpenResume.uncheckedLine,
-                    "Open request kept its job id after a lost connection",
-                    ["status": "running", "summary": OpenResume.uncheckedLine],
-                    kept,
-                    false
-                )
-            }
             let line = "The request failed. No file path."
             return (line, "Open request failed without a job result", ["status": "failed", "error": line], nil, false)
         }

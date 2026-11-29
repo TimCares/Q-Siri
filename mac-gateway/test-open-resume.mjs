@@ -137,14 +137,14 @@ async function phoneCheck({ base, rememberedJobId, intent, posts, text = 'Write 
   return { decision, job: created.json.job, posts };
 }
 
-test('a lost check keeps the same open job and does not submit the words', () => {
+test('a lost check and a new Start read the running job and are not posted', () => {
   const running = {
     id: 'job-1',
     command: 'open.request',
     status: 'running',
     executionCount: 1,
   };
-  for (const intent of ['check', 'start', 'submit']) {
+  for (const intent of ['check', 'start']) {
     const decision = nextOpenCheck({ rememberedJobId: 'job-1', job: null, intent });
     assert.equal(decision.action, 'read');
     assert.equal(decision.submit, false);
@@ -153,19 +153,47 @@ test('a lost check keeps the same open job and does not submit the words', () =>
     const seen = nextOpenCheck({ rememberedJobId: 'job-1', job: running, intent });
     assert.equal(seen.action, 'read');
     assert.equal(seen.submit, false);
+    assert.equal(seen.clear, false);
     assert.equal(seen.jobId, 'job-1');
   }
+  const lostSubmit = nextOpenCheck({ rememberedJobId: 'job-1', job: null, intent: 'submit' });
+  assert.equal(lostSubmit.action, 'read');
+  assert.equal(lostSubmit.submit, false);
+  assert.equal(lostSubmit.jobId, 'job-1');
+});
+
+test('a new request while one job is running starts another and leaves the first one', () => {
+  const running = {
+    id: 'job-1',
+    command: 'open.request',
+    status: 'running',
+    executionCount: 1,
+  };
+  const decision = nextOpenCheck({ rememberedJobId: 'job-1', job: running, intent: 'submit' });
+  assert.equal(decision.action, 'submit-another');
+  assert.equal(decision.submit, true);
+  assert.equal(decision.clear, false);
+  assert.equal(decision.jobId, null);
 });
 
 test('a finished open job is not started again, and an idle Start submits nothing', () => {
+  const finishedJob = { id: 'job-1', command: 'open.request', status: 'completed', executionCount: 1 };
   const finished = nextOpenCheck({
     rememberedJobId: 'job-1',
-    job: { id: 'job-1', command: 'open.request', status: 'completed', executionCount: 1 },
+    job: finishedJob,
     intent: 'start',
   });
   assert.equal(finished.action, 'finished');
   assert.equal(finished.submit, false);
   assert.equal(finished.clear, true);
+  const later = nextOpenCheck({
+    rememberedJobId: 'job-1',
+    job: finishedJob,
+    intent: 'submit',
+  });
+  assert.equal(later.action, 'submit-new');
+  assert.equal(later.submit, true);
+  assert.equal(later.clear, true);
   const idle = nextOpenCheck({ rememberedJobId: null, job: null, intent: 'start' });
   assert.equal(idle.action, 'idle');
   assert.equal(idle.submit, false);
@@ -209,9 +237,6 @@ test('the phone reads a running open job after the connection drops and does not
     assert.equal(restarted.decision.submit, false);
     assert.equal(restarted.job.id, id);
     assert.equal(restarted.job.executionCount, 1);
-
-    const repeated = await phoneCheck({ base, rememberedJobId: id, intent: 'submit', posts });
-    assert.equal(repeated.decision.submit, false);
     assert.equal(posts.length, 1);
     assert.equal(holder.calls(), 1);
 
@@ -220,6 +245,51 @@ test('the phone reads a running open job after the connection drops and does not
     assert.equal(again.json.job.id, id);
     assert.equal(again.json.job.executionCount, 1);
     assert.equal(again.json.job.status, 'running');
+  });
+});
+
+test('a second request is posted while the first is still running', async () => {
+  const holder = holdingOpenRequest();
+  await withHarness(holder.requests, async ({ base }) => {
+    const posts = [];
+    const created = await request(base, 'POST', '/v1/commands', {
+      key: 'live:one',
+      command: 'open.request',
+      args: { text: 'Write a note' },
+    });
+    posts.push(created);
+    assert.equal(created.status, 201);
+    const id = created.json.job.id;
+    await holder.started;
+    const running = await untilRunning(base, id);
+    assert.equal(running.executionCount, 1);
+    assert.equal(running.args.text, 'Write a note');
+
+    const second = await phoneCheck({
+      base,
+      rememberedJobId: id,
+      intent: 'submit',
+      posts,
+      text: 'Write a different note',
+    });
+    assert.equal(second.decision.action, 'submit-another');
+    assert.equal(second.decision.submit, true);
+    assert.equal(second.decision.clear, false);
+    assert.equal(posts.length, 2);
+    assert.equal(posts[1].status, 201);
+    assert.equal(posts[1].json.job.args.text, 'Write a different note');
+    assert.equal(second.job.id === id, false);
+    assert.equal(second.job.command, 'open.request');
+
+    const secondRunning = await untilRunning(base, second.job.id);
+    assert.equal(secondRunning.executionCount, 1);
+    assert.equal(secondRunning.args.text, 'Write a different note');
+    const first = await request(base, 'GET', `/v1/jobs/${id}`);
+    assert.equal(first.status, 200);
+    assert.equal(first.json.job.status, 'running');
+    assert.equal(first.json.job.executionCount, 1);
+    assert.equal(first.json.job.args.text, 'Write a note');
+    assert.equal(holder.calls(), 2);
   });
 });
 
@@ -280,17 +350,16 @@ test('the phone source reads the stored open job and does not submit it again', 
   assert.equal(adopt.includes('messages.send'), false);
   assert.equal(adopt.includes('calendar'), false);
 
-  const answerStart = voice.indexOf('private func answerWithSameOpenJob');
-  const answerEnd = voice.indexOf('private func sendOpenRead');
-  assert.ok(answerStart > 0 && answerEnd > answerStart);
-  const answer = voice.slice(answerStart, answerEnd);
-  assert.match(answer, /readJob\(id:/);
-  assert.match(answer, /OpenJobStore\.save/);
-  assert.equal(answer.includes('runOpen'), false);
-  assert.equal(answer.includes('submitOpen'), false);
-  assert.equal(answer.includes('/v1/commands'), false);
-  assert.equal(answer.includes('weather.current'), false);
-  assert.equal(answer.includes('messages.send'), false);
+  const dispatchStart = voice.indexOf('private func dispatchOpen');
+  const dispatchEnd = voice.indexOf('private func refuseEmptyOpen');
+  assert.ok(dispatchStart > 0 && dispatchEnd > dispatchStart);
+  const dispatch = voice.slice(dispatchStart, dispatchEnd);
+  assert.match(dispatch, /beginOpen\(/);
+  assert.equal(dispatch.includes('answerWithSameOpenJob'), false);
+  assert.equal(dispatch.includes('readJob'), false);
+  assert.equal(dispatch.includes('/v1/commands'), false);
+  assert.equal(voice.includes('answerWithSameOpenJob'), false);
+  assert.equal(voice.includes('does not start the work again'), false);
 
   const watchStart = voice.indexOf('private func watchRememberedOpenJob');
   const watchEnd = voice.indexOf('private func finishRememberedJob');
