@@ -28,6 +28,15 @@ enum OpenRequest {
     }
 }
 
+enum CurrentWeather {
+    static let functionName = "current_weather"
+    static let command = "weather.current"
+
+    static func requestKey(callID: String) -> String {
+        MacPing.requestKey(callID: callID)
+    }
+}
+
 enum MacPing {
     static let functionName = "mac_ping"
     static let command = "test.ping"
@@ -196,6 +205,17 @@ final class GatewayEndpoint {
         return try await poll(job, seconds: 180)
     }
 
+    /// Submits weather.current. The same request key always returns the original job.
+    func runWeather(requestKey: String, location: String) async throws -> GatewayJob {
+        let job: GatewayJob
+        do {
+            job = try await submitWeather(requestKey: requestKey, location: location)
+        } catch GatewayError.unreachable {
+            job = try await submitWeather(requestKey: requestKey, location: location)
+        }
+        return try await poll(job)
+    }
+
     /// Submits test.ping. The same request key always returns the original job.
     func runPing(requestKey: String) async throws -> GatewayJob {
         let job: GatewayJob
@@ -235,6 +255,22 @@ final class GatewayEndpoint {
                 "key": requestKey,
                 "command": OpenRequest.command,
                 "args": ["text": text],
+            ]
+        )
+        guard status == 200 || status == 201, let job = GatewayJob.parse(envelope: payload) else {
+            throw failure(status: status, payload: payload, mint: false)
+        }
+        return job
+    }
+
+    private func submitWeather(requestKey: String, location: String) async throws -> GatewayJob {
+        let (status, payload) = try await send(
+            method: "POST",
+            path: "/v1/commands",
+            body: [
+                "key": requestKey,
+                "command": CurrentWeather.command,
+                "args": ["location": location],
             ]
         )
         guard status == 200 || status == 201, let job = GatewayJob.parse(envelope: payload) else {

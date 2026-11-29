@@ -194,6 +194,64 @@ test('authenticated mint and idempotent ping stay separate', async () => {
   });
 });
 
+test('voice current_weather call runs weather.current once and replays the same job', async () => {
+  const originalFetch = globalThis.fetch;
+  const weatherCalls = [];
+  globalThis.fetch = async (url, init) => {
+    if (String(url).startsWith('https://wttr.in/')) {
+      weatherCalls.push(String(url));
+      return new Response(JSON.stringify({
+        current_condition: [{
+          temp_C: '10',
+          temp_F: '51',
+          weatherDesc: [{ value: 'Patchy rain nearby' }],
+          windspeedKmph: '13',
+          humidity: '95',
+        }],
+      }), { status: 200 });
+    }
+    return originalFetch(url, init);
+  };
+  try {
+    await withGateway(null, async ({ base }) => {
+      const body = { key: 'live:weather-call-1', command: 'weather.current', args: { location: 'Berlin' } };
+      const submitted = await request(base, GATEWAY_TOKEN, 'POST', '/v1/commands', body);
+      assert.equal(submitted.status, 201);
+      let job = submitted.json.job;
+      for (let attempt = 0; attempt < 20 && job.status !== 'completed' && job.status !== 'failed'; attempt += 1) {
+        await delay(50);
+        job = (await request(base, GATEWAY_TOKEN, 'GET', `/v1/jobs/${job.id}`)).json.job;
+      }
+      assert.equal(job.status, 'completed');
+      assert.equal(job.executionCount, 1);
+      assert.deepEqual(job.result, {
+        location: 'Berlin',
+        temperatureC: '10',
+        temperatureF: '51',
+        condition: 'Patchy rain nearby',
+        windKmph: '13',
+        humidity: '95',
+      });
+
+      const replay = await request(base, GATEWAY_TOKEN, 'POST', '/v1/commands', body);
+      assert.equal(replay.status, 200);
+      assert.equal(replay.json.job.id, job.id);
+      assert.equal(replay.json.job.executionCount, 1);
+      assert.deepEqual(weatherCalls, ['https://wttr.in/Berlin?format=j1']);
+
+      const empty = await request(base, GATEWAY_TOKEN, 'POST', '/v1/commands', {
+        key: 'live:weather-call-2',
+        command: 'weather.current',
+        args: { location: '  ' },
+      });
+      assert.equal(empty.status, 400);
+      assert.equal(weatherCalls.length, 1);
+    });
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test('messages stay rejected and an unconfigured mint does not create a job', async () => {
   await withGateway(null, async ({ base, ledger }) => {
     const mint = await request(base, GATEWAY_TOKEN, 'POST', '/v1/live-token', {});

@@ -1,6 +1,6 @@
 # Q-Siri native voice prototype
 
-All app code lives in this subdirectory. Native SwiftUI, iOS 17+, no package dependencies. This is a reviewable implementation candidate. Voice on hardware was proved in the earlier iPhone session. This build calls the Mac during a live conversation. `mac_ping` submits `test.ping`. `send_imessage` submits one confirmed `messages.send` after the voice repeats the recipient and the exact text and hears yes. `open_request` submits `open.request` with the user's words and says a local file path only when the Mac result includes one. A slow gateway call is polled off the microphone loop. The same Gemini function-call id keeps the same gateway request key.
+All app code lives in this subdirectory. Native SwiftUI, iOS 17+, no package dependencies. This is a reviewable implementation candidate. Voice on hardware was proved in the earlier iPhone session. This build calls the Mac during a live conversation. `mac_ping` submits `test.ping`. `current_weather` submits `weather.current` with the place the user named and speaks only the Mac's result. `send_imessage` submits one confirmed `messages.send` after the voice repeats the recipient and the exact text and hears yes. `open_request` submits `open.request` with the user's words and says a local file path only when the Mac result includes one. A slow gateway call is polled off the microphone loop. The same Gemini function-call id keeps the same gateway request key.
 
 ## Spoken ping
 
@@ -12,6 +12,15 @@ Use this path when the Mac gateway is already running. Full gateway install: [`m
 4. When the status says Listening, say “Ping the Mac.” The line under the status must match the gateway: `Result: pong true` and `Ran 1 time`. The spoken reply should match that line. If the Mac is unreachable, the line says so.
 
 If both gateway fields are empty, Start still accepts a pasted token from `python3 ios/tools/mint_token.py`. That fallback does not call the Mac. Filling in only one gateway field is refused.
+
+## Spoken weather
+
+Use the same Mac session as the spoken ping. The Mac needs outbound access to `wttr.in`.
+
+1. Say “What's the weather in Berlin?” If you leave out the place, the voice should ask which city. The phone's location is not used.
+2. The line under the status is the Mac result, for example `Berlin: 10°C, Patchy rain nearby, wind 13 km/h, humidity 95%.` The spoken reply should match that line. If the lookup fails or the Mac is unreachable, the line says so and the voice should not describe any weather.
+
+This is current conditions only, not a forecast. A spoken weather request on a phone has not been run for this handoff yet.
 
 ## One confirmed iMessage
 
